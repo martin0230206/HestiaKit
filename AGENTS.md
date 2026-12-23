@@ -21,8 +21,18 @@ HestiaKit 是隱私優先的純前端瀏覽器工具箱。所有工具必須在�
 - Vue 3
 - TypeScript
 - Vue Router hash mode
-- Vitest
+- Tailwind CSS 4（透過 `@tailwindcss/vite`）
+- shadcn-vue 元件（`reka-ui` 為基礎，設定於 `components.json`）
+- `@lucide/vue` 圖示
+- Vitest（需要 DOM 的測試使用 jsdom）
 - GitHub Pages 靜態部署
+
+工具專用的第三方函式庫：
+
+- `pdfjs-dist`：讀取與轉譯 PDF。
+- `@pdfme/pdf-lib`：寫入 PDF 浮水印。
+- `fflate`：壓縮打包輸出檔。
+- `turndown`、`turndown-plugin-gfm`：把剪貼簿 HTML 轉成 Markdown。
 
 ## 核心原則
 
@@ -52,32 +62,51 @@ src/
   layouts/
     AppLayout.vue
   views/
-    JsonEditorView.vue
-    PasswordGeneratorView.vue
+    <ToolName>View.vue          # 每個工具一個，例如 JsonEditorView.vue
   components/
+    ui/                         # shadcn-vue 元件，每個元件一個資料夾
+      button/
+      card/
+      sidebar/
+      ...
     forms/
       RangeControl.vue
       SegmentedControl.vue
       SwitchControl.vue
-    json-editor/
-      JsonTreeNode.vue
     navigation/
       SidebarNav.vue
     theme/
       ThemeToggle.vue
+    base64/
+      Base64HistoryDrawer.vue
+    json-editor/
+      JsonTreeNode.vue
+    pdf-image-converter/
+      ConversionRiskDialog.vue
+    pdf-watermark/
+      WatermarkPreview.vue
   composables/
-    useJsonEditor.ts
-    usePasswordGenerator.ts
+    use<ToolName>.ts            # 每個工具一個，例如 useJsonEditor.ts
     useTheme.ts
   utils/
-    jsonEditor.ts
-    jsonEditor.test.ts
-    passwordGenerator.ts
-    passwordGenerator.test.ts
+    <tool>.ts                   # 每個工具的核心邏輯，例如 jsonEditor.ts
+    <tool>.test.ts
+  workers/
+    pdfWatermark.worker.ts
+  lib/
+    utils.ts                    # shadcn-vue 的 cn() class 合併 helper
+  types/
+    turndown-plugin-gfm.d.ts
   styles/
     theme.css
     global.css
+public/
+  pdfjs/                        # PDF.js 執行期資源：cmaps、iccs、standard_fonts、wasm
+  THIRD_PARTY_NOTICES.txt
+docs/                           # 工具選型與研究紀錄
 ```
+
+`src/` 內的匯入使用 `@/` 別名（對應 `src/`），例如 `@/components/ui/button`。
 
 各資料夾責任：
 
@@ -85,13 +114,18 @@ src/
 - `src/tools/`：工具 metadata 的唯一來源，包含工具分類、工具名稱、路徑、導覽標籤、圖示與頁面 component。
 - `src/layouts/`：應用程式骨架，例如側欄與主內容區。
 - `src/views/`：頁面級元件，一個工具原則上對應一個 view。
-- `src/components/forms/`：可跨工具重用的表單控制元件。
+- `src/components/ui/`：以 shadcn-vue CLI 產生的基礎元件（Button、Card、Textarea、Sidebar 等），依 `components.json` 設定管理。
+- `src/components/forms/`：可跨工具重用的表單控制元件，內部包裝 `ui/` 的 Slider、ToggleGroup、Switch。
 - `src/components/navigation/`：導覽元件。
 - `src/components/theme/`：主題相關 UI 元件。
 - `src/components/<tool>/`：特定工具專用但可拆分的子元件。
 - `src/composables/`：Vue reactive 狀態、瀏覽器 API 串接、跨元件互動邏輯。
 - `src/utils/`：不依賴 Vue 的純邏輯、資料轉換、解析、產生器與測試。
+- `src/workers/`：Web Worker 進入點，用於會阻塞主執行緒的重運算，例如 PDF 浮水印寫入。
+- `src/lib/`：shadcn-vue 元件共用的 helper，不放工具邏輯。
+- `src/types/`：缺少型別宣告的第三方套件補充宣告。
 - `src/styles/`：全域樣式與設計 token。
+- `public/pdfjs/`：PDF.js 執行期需要的 cmaps、ICC、標準字型與 wasm，由程式以 `import.meta.env.BASE_URL` 組出路徑載入，不從 CDN 取得。升級 `pdfjs-dist` 時要同步更新這些檔案與 `public/THIRD_PARTY_NOTICES.txt`。
 
 ## 新增工具流程
 
@@ -102,7 +136,8 @@ src/
 3. 若工具有較多互動狀態，在 `src/composables/` 新增 `use<ToolName>.ts`。
 4. 在 `src/views/` 新增 `<ToolName>View.vue`。
 5. 若頁面需要拆分專用子元件，放在 `src/components/<tool>/`。
-6. 在 `src/tools/index.ts` 註冊工具。
+6. 若有會阻塞主執行緒的重運算，在 `src/workers/` 新增 worker。
+7. 在 `src/tools/index.ts` 註冊工具。
 
 工具註冊範例：
 
@@ -111,19 +146,35 @@ src/
   name: 'password-generator',
   path: '',
   label: '密碼產生器',
-  icon: '＊',
+  icon: KeyRoundIcon,
   categoryId: 'security',
   component: PasswordGeneratorView,
 }
 ```
 
-`name` 應穩定且唯一，供 router named route 與側欄使用。`path` 不應以 `/` 開頭，首頁工具使用空字串。`categoryId` 必須對應 `toolCategories` 中已定義的分類。
+`name` 應穩定且唯一，供 router named route 與側欄使用。`path` 不應以 `/` 開頭，首頁工具使用空字串。`icon` 是從 `@lucide/vue` 匯入的圖示元件，不使用字串或 emoji。`categoryId` 必須對應 `toolCategories` 中已定義的分類。
 
 目前工具分類：
 
-- `security`：密碼產生器、金鑰或安全輔助工具。
-- `encoding`：Base64、MD5、URL、Hex、SHA 等編碼、解碼、雜湊工具。
-- `format`：JSON、XML 等格式化、驗證、檢視工具。
+- `security`（安全工具）：密碼產生器、金鑰或安全輔助工具。
+- `encoding`（編碼與雜湊）：Base64、MD5、URL、Hex、SHA 等編碼、解碼、雜湊工具。
+- `data-text`（資料與文字）：JSON、CSV、Markdown、清單等資料與文字的編輯、轉換、檢視工具。
+- `pdf`（PDF 工具）：PDF 轉圖片、浮水印等 PDF 處理工具。
+
+目前已註冊的工具：
+
+| `name` | 標籤 | 分類 |
+| --- | --- | --- |
+| `password-generator` | 密碼產生器（首頁） | `security` |
+| `base64` | Base64 | `encoding` |
+| `md5` | MD5 | `encoding` |
+| `json-editor` | JSON 編輯器 | `data-text` |
+| `duplicate-items` | 去除重複項目 | `data-text` |
+| `json-markdown-table` | JSON 轉表格 | `data-text` |
+| `csv-table` | CSV 表格檢視器 | `data-text` |
+| `clipboard-markdown` | 剪貼簿轉 Markdown | `data-text` |
+| `pdf-image-converter` | PDF 轉圖片 | `pdf` |
+| `pdf-watermark` | PDF 增加浮水印 | `pdf` |
 
 ## View 與 Composable 分工
 
@@ -151,10 +202,12 @@ Utils 應承擔：
 
 ## UI 與樣式規格
 
-- 優先使用既有 CSS variables，不在單一元件內硬寫大量新色票。
-- 共用尺寸、間距、圓角與色彩應放在 `src/styles/theme.css`。
-- 基礎 reset 與全域 HTML/body 行為放在 `src/styles/global.css`。
+- 版面與樣式以 Tailwind utility class 為主，色彩與尺寸透過既有 CSS variables 取用，不在單一元件內硬寫大量新色票。
+- 共用尺寸、間距、圓角與色彩 token 應放在 `src/styles/theme.css`，淺色與深色主題以 `:root[data-theme]` 區分。
+- Tailwind 匯入、`@theme` 對應、基礎 reset 與全域 HTML/body 行為放在 `src/styles/global.css`。
+- 按鈕、卡片、輸入框、表格、提示等基礎元件優先使用 `src/components/ui/` 既有元件；缺少時以 shadcn-vue CLI 依 `components.json` 新增，不另外手寫一套。
 - 表單控制優先使用 `src/components/forms/` 內既有元件。
+- 圖示統一使用 `@lucide/vue`。
 - 工具頁面應維持工作型介面，避免 landing page 式的大篇幅介紹。
 - 側欄導覽必須由 `src/tools/index.ts` 產生，不在 `SidebarNav.vue` 手寫工具清單。
 - 介面文字使用正體中文；技術縮寫或標準名稱可保留原文。
@@ -163,6 +216,8 @@ Utils 應承擔：
 ## 測試規格
 
 新增或修改 `src/utils/` 的行為時，必須補或更新 Vitest 測試。
+
+測試檔與受測檔放在同一個資料夾。元件或 composable 的測試若需要 DOM，在檔案第一行加上 `// @vitest-environment jsdom`，並使用 `@vue/test-utils` 掛載元件。
 
 常用命令：
 
