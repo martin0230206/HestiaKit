@@ -1,12 +1,21 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { CheckIcon, ClipboardIcon, SparklesIcon, TablePropertiesIcon, Trash2Icon } from '@lucide/vue'
+import { computed, watch } from 'vue'
+import { CheckIcon, ClipboardIcon } from '@lucide/vue'
 import SegmentedControl from '@/components/forms/SegmentedControl.vue'
-import { Badge } from '@/components/ui/badge'
+import {
+  ToolActionBar,
+  ToolIsland,
+  ToolPage,
+  ToolSplit,
+  ToolStats,
+  ToolStatus,
+  toolWellClass,
+  type ToolStatusTone,
+} from '@/components/tool-page'
 import { Button } from '@/components/ui/button'
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/textarea'
 import { useJsonMarkdownTable } from '@/composables/useJsonMarkdownTable'
+import { useTransientMessage } from '@/composables/useTransientMessage'
 
 const {
   clearSource,
@@ -25,119 +34,141 @@ const {
   tableStats,
 } = useJsonMarkdownTable()
 
-function formatIssueLocation(issueValue: { line?: number; column?: number } | undefined) {
-  if (!issueValue?.line || !issueValue.column) {
+const { message: transientMessage, show: showTransientMessage, clear: clearTransientMessage } = useTransientMessage()
+
+/** 輸入或選項改變時 composable 會把複製狀態重設為 idle；此時一併清掉暫時訊息，避免「已複製」蓋住新的狀態或錯誤。 */
+watch(copyState, (state) => {
+  if (state === 'idle') {
+    clearTransientMessage()
+  }
+})
+
+const hasSource = computed(() => Boolean(source.value.trim()))
+const canUseOutput = computed(() => Boolean(output.value) && isValid.value)
+
+/**
+ * 錯誤訊息：解析器有回報位置時，在訊息前加上「第 N 行，第 N 欄」。
+ */
+const issueText = computed(() => {
+  if (!issue.value) {
     return ''
   }
 
-  return `第 ${issueValue.line} 行，第 ${issueValue.column} 欄`
-}
+  const { column, line, message } = issue.value
 
-const issueLocation = computed(() => formatIssueLocation(issue.value))
+  return line && column ? `第 ${line} 行，第 ${column} 欄：${message}` : message
+})
+
+/**
+ * 結果島頁尾顯示的狀態：暫時訊息優先，其次是等待輸入、轉換錯誤與轉換成功。
+ */
+const status = computed<{ tone: ToolStatusTone; text: string }>(() => {
+  if (transientMessage.value) {
+    return transientMessage.value
+  }
+
+  if (!hasSource.value) {
+    return { tone: 'neutral', text: statusLabel.value }
+  }
+
+  return isValid.value
+    ? { tone: 'success', text: statusLabel.value }
+    : { tone: 'error', text: issueText.value || statusLabel.value }
+})
+
+/**
+ * 複製 Markdown 表格，並在狀態區短暫顯示結果。
+ * 剪貼簿無法使用時顯示較久的錯誤訊息，提示改用手動選取。
+ */
+async function handleCopy() {
+  await copyOutput()
+
+  if (copyState.value === 'copied') {
+    showTransientMessage({ tone: 'success', text: '已複製' })
+  } else if (copyState.value === 'failed') {
+    showTransientMessage({ tone: 'error', text: '無法存取剪貼簿，請手動選取輸出內容複製' }, 6000)
+  }
+}
 </script>
 
 <template>
-  <section class="mx-auto grid w-full max-w-7xl gap-5">
-    <header class="space-y-1">
-      <h1 class="text-2xl font-semibold tracking-tight">JSON 轉 Markdown 表格</h1>
-      <p class="text-sm text-muted-foreground">將物件陣列轉成可直接貼入文件的 Markdown 表格。</p>
-    </header>
+  <ToolPage title="JSON 轉 Markdown 表格" description="把物件或物件陣列轉成可貼進文件的 Markdown 表格" fill>
+    <template #options>
+      <SegmentedControl v-model="mode" label="轉換模式" :options="modeOptions" hide-label fit />
+    </template>
 
-    <Card>
-      <CardContent class="grid gap-4 px-4 sm:grid-cols-[auto_minmax(18rem,28rem)] sm:items-end sm:px-5">
-        <div class="flex flex-wrap items-center gap-2">
-          <Button variant="outline" @click="loadSample">
-            <SparklesIcon data-icon="inline-start" />
-            載入範例
-          </Button>
-          <Button variant="destructive" :disabled="!source" @click="clearSource">
-            <Trash2Icon data-icon="inline-start" />
-            清空
-          </Button>
-          <Button :disabled="!output || !isValid" @click="copyOutput">
-            <CheckIcon v-if="copyState === 'copied'" data-icon="inline-start" />
-            <ClipboardIcon v-else data-icon="inline-start" />
-            {{ copyState === 'copied' ? '已複製' : '複製 Markdown' }}
-          </Button>
-        </div>
-        <SegmentedControl v-model="mode" label="轉換模式" :options="modeOptions" />
-      </CardContent>
-    </Card>
+    <ToolSplit>
+      <template #start>
+        <ToolIsland title="JSON">
+          <template #actions>
+            <Button variant="ghost" @click="loadSample">載入範例</Button>
+            <Button
+              variant="ghost"
+              class="text-destructive hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/15"
+              :disabled="!source"
+              @click="clearSource"
+            >
+              清空
+            </Button>
+          </template>
 
-    <div class="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1fr)_19rem]">
-      <main class="grid min-w-0 gap-5 lg:grid-cols-2">
-        <Card class="min-w-0">
-          <CardHeader class="border-b px-4 pb-4 sm:px-5">
-            <CardTitle>JSON</CardTitle>
-            <CardDescription>貼上物件或物件陣列。</CardDescription>
-          </CardHeader>
-          <CardContent class="grid gap-4 px-4 sm:px-5">
-            <Textarea
-              v-model="source"
-              class="min-h-80 resize-y field-sizing-fixed font-mono leading-relaxed"
-              spellcheck="false"
-              autocomplete="off"
-              autocapitalize="off"
-              aria-label="JSON 輸入內容"
-            />
-            <dl class="grid grid-cols-2 gap-3 text-sm">
-              <div class="rounded-lg bg-muted/50 p-3"><dt class="text-muted-foreground">行數</dt><dd class="mt-1 font-mono text-base font-semibold">{{ inputStats.lines }}</dd></div>
-              <div class="rounded-lg bg-muted/50 p-3"><dt class="text-muted-foreground">字元</dt><dd class="mt-1 font-mono text-base font-semibold">{{ inputStats.characters }}</dd></div>
-            </dl>
-          </CardContent>
-        </Card>
+          <Textarea
+            v-model="source"
+            :class="[toolWellClass(), 'min-h-56 flex-1 resize-none field-sizing-fixed p-3 font-mono leading-relaxed md:min-h-[30svh] lg:min-h-48']"
+            name="json-markdown-table-source"
+            placeholder="貼上物件或物件陣列的 JSON…"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+            aria-label="JSON 輸入內容"
+            :aria-invalid="(hasSource && !isValid) || undefined"
+          />
 
-        <Card class="min-w-0">
-          <CardHeader class="border-b px-4 pb-4 sm:px-5">
-            <CardTitle>Markdown 表格</CardTitle>
-            <CardDescription>特殊字元與換行會自動處理。</CardDescription>
-            <CardAction>
-              <Button size="icon" :disabled="!output || !isValid" aria-label="複製 Markdown" @click="copyOutput">
-                <CheckIcon v-if="copyState === 'copied'" />
-                <ClipboardIcon v-else />
-              </Button>
-            </CardAction>
-          </CardHeader>
-          <CardContent class="grid gap-4 px-4 sm:px-5">
+          <template #footer>
+            <ToolStats :items="[`${inputStats.lines} 行`, `${inputStats.characters} 字元`]" />
+          </template>
+        </ToolIsland>
+      </template>
+
+      <template #end>
+        <ToolIsland variant="result" title="Markdown 表格">
+          <div class="relative flex min-h-56 flex-1 flex-col md:min-h-[30svh] lg:min-h-48">
             <Textarea
               :model-value="output"
-              class="min-h-80 resize-y field-sizing-fixed font-mono leading-relaxed"
+              :class="[toolWellClass('result'), 'flex-1 resize-none field-sizing-fixed p-3 font-mono leading-relaxed']"
+              name="json-markdown-table-output"
               readonly
+              wrap="off"
               spellcheck="false"
               aria-label="Markdown 表格輸出內容"
             />
-            <dl class="grid grid-cols-2 gap-3 text-sm">
-              <div class="rounded-lg bg-muted/50 p-3"><dt class="text-muted-foreground">行數</dt><dd class="mt-1 font-mono text-base font-semibold">{{ outputStats.lines }}</dd></div>
-              <div class="rounded-lg bg-muted/50 p-3"><dt class="text-muted-foreground">字元</dt><dd class="mt-1 font-mono text-base font-semibold">{{ outputStats.characters }}</dd></div>
-            </dl>
-          </CardContent>
-        </Card>
-      </main>
-
-      <aside class="grid content-start gap-5" aria-label="轉換狀態">
-        <Card>
-          <CardHeader class="border-b px-4 pb-4">
-            <CardTitle>表格摘要</CardTitle>
-            <CardAction>
-              <Badge :variant="isValid ? 'default' : 'destructive'">
-                <TablePropertiesIcon />
-                {{ statusLabel }}
-              </Badge>
-            </CardAction>
-          </CardHeader>
-          <CardContent class="px-4">
-            <dl class="grid gap-4 text-sm">
-              <div class="flex items-center justify-between gap-3"><dt class="text-muted-foreground">欄數</dt><dd class="font-mono font-semibold">{{ tableStats.columns }}</dd></div>
-              <div class="flex items-center justify-between gap-3"><dt class="text-muted-foreground">資料列</dt><dd class="font-mono font-semibold">{{ tableStats.rows }}</dd></div>
-              <div class="flex items-center justify-between gap-3"><dt class="text-muted-foreground">輸出字元</dt><dd class="font-mono font-semibold">{{ outputStats.characters }}</dd></div>
-            </dl>
-            <p v-if="issue" class="mt-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
-              {{ issueLocation || issue.message }}
+            <p
+              v-if="!output"
+              class="pointer-events-none absolute inset-0 grid place-items-center px-4 text-center text-sm text-muted-foreground"
+              aria-hidden="true"
+            >
+              {{ hasSource ? '修正 JSON 後會顯示表格' : '結果會顯示在這裡' }}
             </p>
-            <p v-if="copyState === 'failed'" class="mt-4 text-sm text-destructive">無法存取剪貼簿，請手動選取輸出內容複製。</p>
-          </CardContent>
-        </Card>
-      </aside>
-    </div>
-  </section>
+          </div>
+
+          <template #footer>
+            <ToolActionBar>
+              <ToolStatus
+                :tone="status.tone"
+                :text="status.text"
+                :stats="[`${tableStats.columns} 欄`, `${tableStats.rows} 列`, `${outputStats.characters} 字元`]"
+              />
+              <template #actions>
+                <Button size="lg" class="px-4" :disabled="!canUseOutput" @click="handleCopy">
+                  <CheckIcon v-if="transientMessage?.text === '已複製'" aria-hidden="true" />
+                  <ClipboardIcon v-else aria-hidden="true" />
+                  複製
+                </Button>
+              </template>
+            </ToolActionBar>
+          </template>
+        </ToolIsland>
+      </template>
+    </ToolSplit>
+  </ToolPage>
 </template>

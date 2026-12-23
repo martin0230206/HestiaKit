@@ -1,31 +1,40 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useElementSize } from '@vueuse/core'
 import {
   ArrowDownAZIcon,
-  BracesIcon,
   CheckIcon,
+  ChevronDownIcon,
   CircleAlertIcon,
   ClipboardIcon,
   DownloadIcon,
-  FileTextIcon,
+  EllipsisIcon,
   FoldVerticalIcon,
+  FolderOpenIcon,
   Minimize2Icon,
   SparklesIcon,
   Trash2Icon,
   UnfoldVerticalIcon,
   UploadIcon,
   WandSparklesIcon,
-  XIcon,
 } from '@lucide/vue'
+import SegmentedControl from '@/components/forms/SegmentedControl.vue'
 import JsonTreeNode from '@/components/json-editor/JsonTreeNode.vue'
-import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
+import { ToolActionBar, ToolIsland, ToolPage, ToolStatus, ToolWell, toolWellClass, type ToolStatusTone } from '@/components/tool-page'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup } from '@/components/ui/button-group'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Textarea } from '@/components/ui/textarea'
-import { useJsonEditor } from '@/composables/useJsonEditor'
+import { useIsMobileViewport } from '@/composables/useAppViewport'
+import { useJsonEditor, type JsonEditorViewMode } from '@/composables/useJsonEditor'
+import { useTransientMessage } from '@/composables/useTransientMessage'
 
 const {
   addTreeItem,
@@ -62,12 +71,67 @@ const {
   viewMode,
 } = useJsonEditor()
 
-const fileInput = ref<HTMLInputElement | null>(null)
+const { message: transientMessage, show: showTransientMessage, clear: clearTransientMessage } = useTransientMessage()
 
+/** 內容改變後「已複製」不再成立，立即清掉，避免蓋住新的有效性狀態。 */
+watch(source, () => clearTransientMessage())
+
+/** 檢視模式分段控制的選項。 */
+const viewModeOptions: Array<{ label: string; value: JsonEditorViewMode }> = [
+  { label: '文字', value: 'text' },
+  { label: '樹狀', value: 'tree' },
+]
+
+/** 工具列完整版面（檢視、檔案、整理排成一行）所需的最小內容寬度（px）。 */
+const fullToolbarMinWidth = 500
+
+const fileInput = ref<HTMLInputElement | null>(null)
+const toolbarElement = ref<HTMLElement | null>(null)
+const { width: toolbarWidth } = useElementSize(toolbarElement)
+const isMobile = useIsMobileViewport()
+
+/**
+ * 工具列是否使用精簡版面：只留檢視切換與格式化，其餘收進「更多」選單。
+ * 依工具列實際寬度判斷，確保任何視窗寬度都維持一行；尚未量到寬度時先以手機版面判斷。
+ */
+const isCompactToolbar = computed(() =>
+  toolbarWidth.value > 0 ? toolbarWidth.value < fullToolbarMinWidth : isMobile.value,
+)
+
+const hasSource = computed(() => Boolean(source.value.trim()))
+
+/** 是否顯示內容上方的解析錯誤與修復提示；空白內容視為等待輸入，不顯示錯誤。 */
+const showIssue = computed(() => hasSource.value && Boolean(issue.value || canRepair.value))
+
+/**
+ * 內容島頁尾顯示的狀態，依序為：最近一次操作的結果、「已複製」暫時訊息、等待輸入、JSON 有效性。
+ */
+const status = computed<{ tone: ToolStatusTone; text: string }>(() => {
+  if (lastAction.value) {
+    return { tone: lastActionVariant.value === 'destructive' ? 'error' : 'success', text: lastAction.value }
+  }
+
+  if (transientMessage.value) {
+    return transientMessage.value
+  }
+
+  if (!hasSource.value) {
+    return { tone: 'neutral', text: '等待輸入' }
+  }
+
+  return { tone: isValid.value ? 'success' : 'error', text: statusLabel.value }
+})
+
+/** 開啟系統的檔案選擇視窗。 */
 function openFilePicker() {
   fileInput.value?.click()
 }
 
+/**
+ * 讀取使用者選擇的 JSON 檔案，並清空 input，讓同一個檔案可以再選一次。
+ *
+ * @param event 檔案 input 的 change 事件。
+ */
 function handleFileChange(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -78,203 +142,224 @@ function handleFileChange(event: Event) {
 
   input.value = ''
 }
+
+/**
+ * 複製目前的 JSON 內容，並在狀態區短暫顯示「已複製」。
+ * 會先清掉上一個操作訊息，避免蓋住複製結果；複製失敗的訊息由 composable 的操作訊息提供。
+ */
+async function handleCopy() {
+  dismissLastAction()
+  clearTransientMessage()
+  await copyJson()
+
+  if (copyState.value === 'copied') {
+    showTransientMessage({ tone: 'success', text: '已複製' })
+  }
+}
 </script>
 
 <template>
-  <section class="mx-auto grid w-full max-w-7xl gap-5">
-    <header class="space-y-1">
-      <h1 class="text-2xl font-semibold tracking-tight">JSON 編輯器</h1>
-      <p class="text-sm text-muted-foreground">格式化、修復與樹狀編輯全都在瀏覽器內完成。</p>
-    </header>
+  <ToolPage title="JSON 編輯器" description="格式化、修復 JSON，並以文字或樹狀檢視編輯" fill wide>
+    <!-- 浮動工具列：檢視、檔案、整理三組，任何寬度都只佔一行，捲動時黏在頂端（手機在應用程式頂列下方）。「複製」在內容島頁尾的動作列。 -->
+    <div
+      ref="toolbarElement"
+      role="group"
+      aria-label="JSON 編輯工具"
+      class="sticky top-14 z-10 flex min-w-0 items-center gap-1.5 rounded-2xl bg-card p-1.5 text-card-foreground shadow-island md:top-4 dark:ring-1 dark:ring-foreground/5"
+    >
+      <SegmentedControl
+        :model-value="viewMode"
+        label="檢視模式"
+        :options="viewModeOptions"
+        hide-label
+        fit
+        @update:model-value="setViewMode"
+      />
 
-    <Card>
-      <CardContent class="flex flex-wrap items-center gap-2 px-4 sm:px-5">
-        <ButtonGroup aria-label="檢視模式">
-          <Button :variant="viewMode === 'text' ? 'default' : 'outline'" @click="setViewMode('text')">
-            <FileTextIcon data-icon="inline-start" />
-            文字
+      <template v-if="!isCompactToolbar">
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <Button variant="ghost" size="lg" class="px-3 max-[768px]:h-10">
+              <FolderOpenIcon aria-hidden="true" />
+              檔案
+              <ChevronDownIcon class="text-muted-foreground" aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" class="w-44">
+            <DropdownMenuItem @select="openFilePicker">
+              <UploadIcon aria-hidden="true" />
+              開啟檔案…
+            </DropdownMenuItem>
+            <DropdownMenuItem :disabled="!source" @select="downloadJson">
+              <DownloadIcon aria-hidden="true" />
+              下載
+            </DropdownMenuItem>
+            <DropdownMenuItem @select="loadSample">
+              <SparklesIcon aria-hidden="true" />
+              載入範例
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" :disabled="!source" @select="clearJson">
+              <Trash2Icon aria-hidden="true" />
+              清空
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        <ButtonGroup aria-label="整理">
+          <Button variant="outline" size="lg" class="pr-3 pl-3.5" :disabled="!source" @click="formatJson">
+            <WandSparklesIcon aria-hidden="true" />
+            格式化
           </Button>
-          <Button :variant="viewMode === 'tree' ? 'default' : 'outline'" @click="setViewMode('tree')">
-            <BracesIcon data-icon="inline-start" />
-            樹狀
+          <Button variant="outline" size="lg" class="px-3" :disabled="!source" @click="compactJson">
+            <Minimize2Icon aria-hidden="true" />
+            壓縮
           </Button>
-        </ButtonGroup>
-
-        <span class="hidden h-6 w-px bg-border sm:block" aria-hidden="true" />
-
-        <Button variant="outline" title="載入範例" @click="loadSample">
-          <SparklesIcon data-icon="inline-start" />
-          範例
-        </Button>
-        <Button variant="outline" title="開啟 JSON 檔案" @click="openFilePicker">
-          <UploadIcon data-icon="inline-start" />
-          開啟
-        </Button>
-        <Button variant="outline" title="下載 JSON" :disabled="!source" @click="downloadJson">
-          <DownloadIcon data-icon="inline-start" />
-          下載
-        </Button>
-        <Button variant="destructive" title="清空" :disabled="!source" @click="clearJson">
-          <Trash2Icon data-icon="inline-start" />
-          清空
-        </Button>
-
-        <input ref="fileInput" class="sr-only" type="file" accept=".json,application/json,text/json" @change="handleFileChange" />
-
-        <span class="hidden h-6 w-px bg-border lg:block" aria-hidden="true" />
-
-        <Button variant="outline" title="格式化" :disabled="!source" @click="formatJson">
-          <WandSparklesIcon data-icon="inline-start" />
-          格式化
-        </Button>
-        <Button variant="outline" title="壓縮" :disabled="!source" @click="compactJson">
-          <Minimize2Icon data-icon="inline-start" />
-          壓縮
-        </Button>
-        <Button variant="outline" title="排序 key" :disabled="!source" @click="sortKeys">
-          <ArrowDownAZIcon data-icon="inline-start" />
-          排序
-        </Button>
-        <Button :disabled="!source" @click="copyJson">
-          <CheckIcon v-if="copyState === 'copied'" data-icon="inline-start" />
-          <ClipboardIcon v-else data-icon="inline-start" />
-          {{ copyState === 'copied' ? '已複製' : '複製' }}
-        </Button>
-
-        <ButtonGroup v-if="viewMode === 'tree'" class="ml-auto" aria-label="樹狀操作">
-          <Button variant="outline" :disabled="!isValid" @click="expandTree">
-            <UnfoldVerticalIcon data-icon="inline-start" />
-            展開
-          </Button>
-          <Button variant="outline" :disabled="!isValid" @click="collapseTree">
-            <FoldVerticalIcon data-icon="inline-start" />
-            收合
+          <Button variant="outline" size="lg" class="pr-3.5 pl-3" title="依 key 排序" :disabled="!source" @click="sortKeys">
+            <ArrowDownAZIcon aria-hidden="true" />
+            排序
           </Button>
         </ButtonGroup>
-      </CardContent>
-    </Card>
+      </template>
 
-    <div class="min-w-0">
-      <Card class="min-w-0 overflow-hidden">
-        <CardHeader class="border-b px-4 pb-4 sm:px-5">
-          <div class="flex flex-wrap items-start justify-between gap-3">
-            <div class="space-y-1">
-              <CardTitle>{{ viewMode === 'text' ? 'JSON 內容' : '樹狀內容' }}</CardTitle>
-              <CardDescription>{{ viewMode === 'text' ? '直接編輯原始 JSON。' : '點選 key 或 value 即可修改。' }}</CardDescription>
-            </div>
+      <Button v-else variant="outline" size="lg" class="px-3.5 max-[768px]:h-10" :disabled="!source" @click="formatJson">
+        <WandSparklesIcon aria-hidden="true" />
+        格式化
+      </Button>
 
-            <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-              <dl class="flex items-center gap-4" aria-label="文件摘要">
-                <div class="flex items-baseline gap-1.5">
-                  <dt class="text-muted-foreground">行數</dt>
-                  <dd class="font-mono font-semibold">{{ stats.lines }}</dd>
-                </div>
-                <div class="flex items-baseline gap-1.5">
-                  <dt class="text-muted-foreground">字元</dt>
-                  <dd class="font-mono font-semibold">{{ stats.characters }}</dd>
-                </div>
-              </dl>
-              <Badge :variant="isValid ? 'default' : 'destructive'">{{ statusLabel }}</Badge>
-            </div>
-          </div>
-        </CardHeader>
+      <DropdownMenu v-if="isCompactToolbar">
+        <DropdownMenuTrigger as-child>
+          <Button variant="ghost" size="icon-lg" class="ml-auto max-[768px]:size-10" aria-label="更多動作">
+            <EllipsisIcon aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" class="w-44">
+          <DropdownMenuItem :disabled="!source" @select="compactJson">
+            <Minimize2Icon aria-hidden="true" />
+            壓縮
+          </DropdownMenuItem>
+          <DropdownMenuItem :disabled="!source" @select="sortKeys">
+            <ArrowDownAZIcon aria-hidden="true" />
+            依 key 排序
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem @select="openFilePicker">
+            <UploadIcon aria-hidden="true" />
+            開啟檔案…
+          </DropdownMenuItem>
+          <DropdownMenuItem :disabled="!source" @select="downloadJson">
+            <DownloadIcon aria-hidden="true" />
+            下載
+          </DropdownMenuItem>
+          <DropdownMenuItem @select="loadSample">
+            <SparklesIcon aria-hidden="true" />
+            載入範例
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" :disabled="!source" @select="clearJson">
+            <Trash2Icon aria-hidden="true" />
+            清空
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
 
-        <CardContent
-          v-if="issue || canRepair"
-          class="grid gap-3 border-b bg-muted/20 px-4 sm:px-5"
-        >
-          <Alert v-if="issue" variant="destructive">
-            <BracesIcon />
-            <AlertTitle>{{ issueLocation || '解析失敗' }}</AlertTitle>
-            <AlertDescription>{{ issue.message }}</AlertDescription>
-          </Alert>
+      <input ref="fileInput" class="hidden" type="file" accept=".json,application/json,text/json" @change="handleFileChange" />
+    </div>
 
-          <div v-if="canRepair" class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3">
-            <div>
-              <p class="text-sm font-medium">偵測到可修復項目</p>
-              <ul class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                <li v-for="action in repairActions" :key="action.kind">
-                  {{ action.label }}：{{ action.count }} 處
-                </li>
-              </ul>
-            </div>
-            <Button @click="repairJson">
-              <WandSparklesIcon data-icon="inline-start" />
+    <ToolIsland :title="viewMode === 'text' ? 'JSON 內容' : '樹狀內容'" class="lg:flex-1">
+      <template v-if="viewMode === 'tree'" #actions>
+        <Button variant="ghost" :disabled="!isValid" @click="expandTree">
+          <UnfoldVerticalIcon aria-hidden="true" />
+          展開
+        </Button>
+        <Button variant="ghost" :disabled="!isValid" @click="collapseTree">
+          <FoldVerticalIcon aria-hidden="true" />
+          收合
+        </Button>
+      </template>
+
+      <Alert v-if="showIssue" variant="destructive" class="border-transparent bg-destructive/10 px-3 py-2.5 dark:bg-destructive/15">
+        <CircleAlertIcon aria-hidden="true" />
+        <AlertTitle>{{ issueLocation || '解析失敗' }}</AlertTitle>
+        <AlertDescription>
+          <span v-if="issue" class="block">{{ issue.message }}</span>
+          <div v-if="canRepair" class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <ul class="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
+              <li v-for="action in repairActions" :key="action.kind">{{ action.label }}：{{ action.count }} 處</li>
+            </ul>
+            <Button variant="outline" class="bg-card text-foreground dark:bg-card" @click="repairJson">
+              <WandSparklesIcon aria-hidden="true" />
               自動修復
             </Button>
           </div>
-        </CardContent>
+        </AlertDescription>
+      </Alert>
 
-        <CardContent v-if="viewMode === 'text'" class="px-4 sm:px-5">
-          <Textarea
-            v-model="source"
-            class="min-h-[38rem] resize-y field-sizing-fixed font-mono leading-relaxed"
-            spellcheck="false"
-            autocomplete="off"
-            autocapitalize="off"
-            aria-label="JSON 內容"
-          />
-        </CardContent>
+      <Textarea
+        v-if="viewMode === 'text'"
+        v-model="source"
+        :class="[toolWellClass(), 'min-h-[60svh] flex-1 resize-none field-sizing-fixed p-3 font-mono leading-relaxed lg:min-h-48']"
+        name="json-editor-source"
+        placeholder="貼上或輸入 JSON…"
+        spellcheck="false"
+        autocomplete="off"
+        autocapitalize="off"
+        aria-label="JSON 內容"
+        :aria-invalid="(hasSource && !isValid) || undefined"
+      />
 
-        <CardContent v-else class="p-0">
-          <ScrollArea class="h-[42rem] w-full">
-            <div class="min-w-[46rem]">
-              <div class="grid grid-cols-[minmax(13rem,0.9fr)_6rem_minmax(16rem,1.2fr)_5rem] border-b bg-muted/50 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                <span class="px-3 py-2.5">key</span>
-                <span class="px-2 py-2.5">type</span>
-                <span class="px-2 py-2.5">value</span>
-                <span class="px-2 py-2.5 text-right">操作</span>
-              </div>
-
-              <JsonTreeNode
-                v-if="isValid"
-                :value="treeValue"
-                path="$"
-                :expanded-paths="expandedPaths"
-                :add-item="addTreeItem"
-                :delete-item="deleteTreeItem"
-                :toggle-path="toggleTreePath"
-                :update-key="updateTreeKey"
-                :update-value="updateTreeValue"
-              />
-
-              <div v-else class="grid min-h-96 place-items-center p-8 text-center">
-                <div class="space-y-2">
-                  <p class="font-medium text-destructive">JSON 格式錯誤</p>
-                  <p class="text-sm text-muted-foreground">{{ issueLocation || issue?.message || '請先修正內容。' }}</p>
-                </div>
-              </div>
-            </div>
-            <ScrollBar orientation="horizontal" />
-          </ScrollArea>
-        </CardContent>
-      </Card>
-    </div>
-
-    <Teleport to="body">
-      <Transition
-        enter-active-class="transition duration-200 ease-out"
-        enter-from-class="-translate-y-2 opacity-0"
-        leave-active-class="transition duration-150 ease-in"
-        leave-to-class="-translate-y-2 opacity-0"
+      <!-- 高度由 flex 分配（basis 為 0），節點再多也只在這一區捲動；未填滿視窗的窄版面以 min-h 作為固定高度。 -->
+      <div
+        v-else-if="isValid"
+        class="min-h-[60svh] flex-1 basis-0 overflow-auto overscroll-contain lg:min-h-48"
+        role="region"
+        aria-label="JSON 樹狀內容"
       >
-        <div
-          v-if="lastAction"
-          class="pointer-events-none fixed top-4 right-4 z-50 w-[min(calc(100vw-2rem),24rem)] sm:top-6 sm:right-6"
-        >
-          <Alert :variant="lastActionVariant" class="pointer-events-auto shadow-lg">
-            <CircleAlertIcon v-if="lastActionVariant === 'destructive'" />
-            <CheckIcon v-else />
-            <AlertTitle>{{ lastActionVariant === 'destructive' ? '操作失敗' : '操作完成' }}</AlertTitle>
-            <AlertDescription>{{ lastAction }}</AlertDescription>
-            <AlertAction>
-              <Button variant="ghost" size="icon-sm" aria-label="關閉通知" @click="dismissLastAction">
-                <XIcon />
-              </Button>
-            </AlertAction>
-          </Alert>
+        <div class="min-w-[46rem]">
+          <div
+            class="sticky top-0 z-10 grid grid-cols-[minmax(13rem,0.9fr)_6rem_minmax(16rem,1.2fr)_5rem] bg-card pb-1 text-xs text-muted-foreground"
+          >
+            <span class="px-2 py-1.5">key</span>
+            <span class="px-2 py-1.5">type</span>
+            <span class="px-2 py-1.5">value</span>
+            <span class="px-2 py-1.5 text-right">操作</span>
+          </div>
+
+          <JsonTreeNode
+            :value="treeValue"
+            path="$"
+            :expanded-paths="expandedPaths"
+            :add-item="addTreeItem"
+            :delete-item="deleteTreeItem"
+            :toggle-path="toggleTreePath"
+            :update-key="updateTreeKey"
+            :update-value="updateTreeValue"
+          />
         </div>
-      </Transition>
-    </Teleport>
-  </section>
+      </div>
+
+      <ToolWell v-else class="grid min-h-[60svh] flex-1 place-items-center px-6 lg:min-h-48">
+        <p class="text-center text-sm text-pretty text-muted-foreground">
+          {{ hasSource ? '修正 JSON 格式後，這裡會顯示樹狀結構' : '切換到文字檢視貼上 JSON，這裡會顯示樹狀結構' }}
+        </p>
+      </ToolWell>
+
+      <template #footer>
+        <ToolActionBar>
+          <ToolStatus
+            :tone="status.tone"
+            :text="status.text"
+            :stats="[`${stats.lines} 行`, `${stats.characters} 字元`]"
+          />
+          <template #actions>
+            <Button size="lg" class="px-4" :disabled="!source" @click="handleCopy">
+              <CheckIcon v-if="transientMessage?.text === '已複製'" aria-hidden="true" />
+              <ClipboardIcon v-else aria-hidden="true" />
+              複製
+            </Button>
+          </template>
+        </ToolActionBar>
+      </template>
+    </ToolIsland>
+  </ToolPage>
 </template>

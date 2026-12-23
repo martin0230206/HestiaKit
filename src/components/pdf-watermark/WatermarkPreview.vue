@@ -3,49 +3,76 @@ import { computed, type CSSProperties } from 'vue'
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
-  EyeIcon,
   FileTextIcon,
   LoaderCircleIcon,
 } from '@lucide/vue'
-import { Badge } from '@/components/ui/badge'
+import { ToolIsland } from '@/components/tool-page'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
 import { normalizePdfWatermarkText } from '@/utils/pdfWatermark'
 
 type PreviewState = 'idle' | 'rendering' | 'ready' | 'failed'
 type WatermarkKind = 'text' | 'image'
 type WatermarkLayout = 'center' | 'tile'
 
+/**
+ * PDF 浮水印的預覽島：以 CSS 疊出近似的單頁浮水印預覽。
+ *
+ * 根元素是結果島（`ToolIsland variant="result"`），頁碼切換在島標題列。
+ * 頁面會等比例縮放到完整落在預覽凹槽內：lg 以下凹槽高度固定為 40svh，
+ * lg 以上填滿浮島剩餘高度。元件不保存狀態，換頁以 `pageChange` 事件回報。
+ *
+ * Slots：
+ * - `footer`：島頁尾，通常放 `ToolActionBar`（狀態與匯出動作）。
+ */
 const props = defineProps<{
+  /** 目前預覽的頁面是否在套用範圍內；不在範圍時隱藏浮水印並顯示提示。 */
   isPreviewPageSelected: boolean
+  /** 平鋪時的水平間距（0–100）。 */
   horizontalSpacingPercent: number
+  /** 排列方式：置中或平鋪。 */
   layout: WatermarkLayout
+  /** 透明度百分比（0–100）。 */
   opacityPercent: number
+  /** PDF 總頁數。 */
   pageCount: number
+  /** 預覽頁面的寬高比；尚未取得時以 A4 直式比例顯示。 */
   previewAspectRatio: number | null
+  /** 預覽頁面底圖的 URL；空字串表示尚無底圖。 */
   previewBaseUrl: string
+  /** 預覽失敗時顯示的訊息。 */
   previewMessage: string
+  /** 目前預覽的頁碼（從 1 開始）。 */
   previewPageNumber: number
+  /** 預覽底圖的狀態。 */
   previewState: PreviewState
+  /** 旋轉角度（PDF 座標，逆時針為正）。 */
   rotation: number
+  /** 浮水印尺寸百分比（5–100）。 */
   sizePercent: number
+  /** 平鋪時的垂直間距（0–100）。 */
   verticalSpacingPercent: number
+  /** 文字浮水印的顏色（`#rrggbb`）。 */
   watermarkColor: string
+  /** 圖片浮水印的 URL；空字串表示尚未選擇。 */
   watermarkImageUrl: string
+  /** 浮水印類型：文字或圖片。 */
   watermarkKind: WatermarkKind
+  /** 文字浮水印的內容。 */
   watermarkText: string
 }>()
 
 const emit = defineEmits<{
+  /** 使用者切換預覽頁面；參數是新的頁碼。 */
   pageChange: [pageNumber: number]
 }>()
 
+/**
+ * 把數值限制在範圍內。
+ *
+ * @param value 原始數值。
+ * @param minimum 下限。
+ * @param maximum 上限。
+ */
 function clamp(value: number, minimum: number, maximum: number) {
   return Math.min(maximum, Math.max(minimum, value))
 }
@@ -55,8 +82,9 @@ const normalizedSize = computed(() => clamp(props.sizePercent, 5, 100))
 // PDF 使用向上的 Y 軸；CSS 使用向下的 Y 軸，因此畫面預覽要反轉角度符號。
 const previewRotation = computed(() => -props.rotation)
 const previewAspectRatio = computed(() => props.previewAspectRatio ?? 1 / Math.sqrt(2))
+/** 提供給樣式表的頁面寬高比，用來把頁面等比例縮放到預覽凹槽內。 */
 const previewPageStyle = computed<CSSProperties>(() => ({
-  aspectRatio: String(previewAspectRatio.value),
+  '--pdf-watermark-preview-ratio': String(previewAspectRatio.value),
 }))
 const watermarkTextLayout = computed(() => normalizePdfWatermarkText(props.watermarkText))
 const watermarkTextContent = computed(() => watermarkTextLayout.value.text)
@@ -145,12 +173,14 @@ const canGoToNextPage = computed(
   () => props.previewPageNumber < props.pageCount && props.previewState !== 'rendering',
 )
 
+/** 切換到上一頁（已在第一頁或預覽產生中時不動作）。 */
 function goToPreviousPage() {
   if (canGoToPreviousPage.value) {
     emit('pageChange', props.previewPageNumber - 1)
   }
 }
 
+/** 切換到下一頁（已在最後一頁或預覽產生中時不動作）。 */
 function goToNextPage() {
   if (canGoToNextPage.value) {
     emit('pageChange', props.previewPageNumber + 1)
@@ -159,107 +189,119 @@ function goToNextPage() {
 </script>
 
 <template>
-  <Card class="h-full lg:sticky lg:top-8">
-    <CardHeader class="border-b px-4 pb-4 sm:px-5">
-      <div class="flex items-center gap-3">
-        <span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
-          <EyeIcon class="size-4" />
-        </span>
-        <div class="min-w-0">
-          <CardTitle>單頁預覽</CardTitle>
-          <CardDescription>預覽僅供確認位置與外觀，實際輸出可能略有差異。</CardDescription>
-        </div>
+  <ToolIsland variant="result" title="預覽">
+    <template #actions>
+      <div class="flex items-center gap-1" role="group" aria-label="切換 PDF 預覽頁面">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-lg"
+          :disabled="!canGoToPreviousPage"
+          aria-label="預覽上一頁"
+          title="上一頁"
+          @click="goToPreviousPage"
+        >
+          <ChevronLeftIcon aria-hidden="true" />
+        </Button>
+        <p class="min-w-18 text-center text-sm tabular-nums">
+          第 {{ pageCount > 0 ? previewPageNumber : 0 }} / {{ pageCount }} 頁
+        </p>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-lg"
+          :disabled="!canGoToNextPage"
+          aria-label="預覽下一頁"
+          title="下一頁"
+          @click="goToNextPage"
+        >
+          <ChevronRightIcon aria-hidden="true" />
+        </Button>
       </div>
-    </CardHeader>
+    </template>
 
-    <CardContent class="grid gap-4 px-4 sm:px-5">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <Badge variant="outline">
-            第 {{ pageCount > 0 ? previewPageNumber : 0 }} / {{ pageCount }} 頁
-          </Badge>
-          <Badge v-if="showPageSelectionNotice" variant="secondary">
-            此頁不套用浮水印
-          </Badge>
-        </div>
-        <div class="flex items-center gap-2" aria-label="切換 PDF 預覽頁面">
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            :disabled="!canGoToPreviousPage"
-            aria-label="預覽上一頁"
-            title="上一頁"
-            @click="goToPreviousPage"
-          >
-            <ChevronLeftIcon />
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            :disabled="!canGoToNextPage"
-            aria-label="預覽下一頁"
-            title="下一頁"
-            @click="goToNextPage"
-          >
-            <ChevronRightIcon />
-          </Button>
-        </div>
-      </div>
+    <figure class="flex min-h-0 flex-1 flex-col gap-2" aria-labelledby="pdf-watermark-preview-caption">
+      <div
+        class="pdf-watermark-preview__stage grid h-[40svh] min-h-48 place-items-center rounded-lg bg-well-result p-3 lg:h-auto lg:min-h-0 lg:flex-1"
+      >
+        <div
+          class="pdf-watermark-preview__page relative overflow-hidden rounded-sm shadow-md"
+          :class="previewBaseUrl ? 'bg-white' : 'bg-card'"
+          :style="previewPageStyle"
+          :aria-busy="previewState === 'rendering'"
+        >
+          <img
+            v-if="previewBaseUrl"
+            :src="previewBaseUrl"
+            alt=""
+            class="absolute inset-0 size-full object-fill"
+          />
 
-      <figure class="grid gap-3" aria-labelledby="pdf-watermark-preview-caption">
-        <div class="max-h-[70svh] overflow-auto rounded-xl border bg-muted/40 p-3 sm:p-4">
           <div
-            class="pdf-watermark-preview__page relative mx-auto w-full max-w-3xl overflow-hidden rounded-sm bg-white shadow-md"
-            :style="previewPageStyle"
-            :aria-busy="previewState === 'rendering'"
+            v-if="previewState === 'rendering'"
+            class="absolute inset-0 z-20 grid place-items-center bg-card/80 p-4 text-center"
+            role="status"
           >
+            <span class="grid justify-items-center gap-2 text-sm text-muted-foreground">
+              <LoaderCircleIcon class="size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              正在建立頁面預覽…
+            </span>
+          </div>
+
+          <div
+            v-else-if="previewState === 'failed'"
+            class="absolute inset-0 grid place-items-center bg-card p-4 text-center text-sm text-pretty text-destructive"
+            role="alert"
+          >
+            {{ previewMessage || '無法顯示這一頁的預覽。' }}
+          </div>
+
+          <div
+            v-else-if="!previewBaseUrl"
+            class="absolute inset-0 grid place-items-center p-4 text-center"
+          >
+            <span class="grid max-w-xs justify-items-center gap-3 text-sm text-pretty text-muted-foreground">
+              <FileTextIcon class="size-8" aria-hidden="true" />
+              選擇 PDF 後會在這裡顯示單頁預覽。
+            </span>
+          </div>
+
+          <div
+            v-if="shouldShowWatermark && layout === 'center'"
+            class="pointer-events-none absolute inset-0 z-10 overflow-hidden"
+            aria-hidden="true"
+          >
+            <span
+              v-if="watermarkKind === 'text'"
+              class="absolute top-1/2 left-1/2 max-w-none font-bold"
+              :style="centeredTextStyle"
+            >
+              {{ watermarkTextContent }}
+            </span>
             <img
-              v-if="previewBaseUrl"
-              :src="previewBaseUrl"
+              v-else
+              :src="watermarkImageUrl"
               alt=""
-              class="absolute inset-0 size-full object-fill"
+              class="absolute top-1/2 left-1/2 h-auto max-w-none"
+              :style="centeredImageStyle"
             />
+          </div>
 
-            <div
-              v-if="previewState === 'rendering'"
-              class="absolute inset-0 z-20 grid place-items-center bg-background/75 text-center backdrop-blur-sm"
-              role="status"
-            >
-              <span class="grid justify-items-center gap-2 text-sm text-muted-foreground">
-                <LoaderCircleIcon class="size-5 animate-spin motion-reduce:animate-none" />
-                正在建立頁面預覽…
-              </span>
-            </div>
-
-            <div
-              v-else-if="previewState === 'failed'"
-              class="absolute inset-0 grid place-items-center p-6 text-center text-sm text-destructive"
-              role="alert"
-            >
-              {{ previewMessage || '無法顯示這一頁的預覽。' }}
-            </div>
-
-            <div
-              v-else-if="!previewBaseUrl"
-              class="absolute inset-0 grid place-items-center p-6 text-center"
-            >
-              <span class="grid max-w-xs justify-items-center gap-3 text-sm text-muted-foreground">
-                <FileTextIcon class="size-8" />
-                選擇 PDF 後會在這裡顯示單頁預覽。
-              </span>
-            </div>
-
-            <div
-              v-if="shouldShowWatermark && layout === 'center'"
-              class="pointer-events-none absolute inset-0 z-10 overflow-hidden"
-              aria-hidden="true"
+          <div
+            v-else-if="shouldShowWatermark"
+            class="pointer-events-none absolute inset-0 z-10 grid overflow-hidden p-[2%]"
+            :style="tileGridStyle"
+            aria-hidden="true"
+          >
+            <span
+              v-for="item in tileItems"
+              :key="item"
+              class="grid min-h-0 min-w-0 place-items-center overflow-visible"
             >
               <span
                 v-if="watermarkKind === 'text'"
-                class="absolute left-1/2 top-1/2 max-w-none font-bold"
-                :style="centeredTextStyle"
+                class="max-w-none font-bold"
+                :style="tiledTextStyle"
               >
                 {{ watermarkTextContent }}
               </span>
@@ -267,51 +309,37 @@ function goToNextPage() {
                 v-else
                 :src="watermarkImageUrl"
                 alt=""
-                class="absolute left-1/2 top-1/2 h-auto max-w-none"
-                :style="centeredImageStyle"
+                class="h-auto max-w-full"
+                :style="tiledImageStyle"
               />
-            </div>
-
-            <div
-              v-else-if="shouldShowWatermark"
-              class="pointer-events-none absolute inset-0 z-10 grid overflow-hidden p-[2%]"
-              :style="tileGridStyle"
-              aria-hidden="true"
-            >
-              <span
-                v-for="item in tileItems"
-                :key="item"
-                class="grid min-h-0 min-w-0 place-items-center overflow-visible"
-              >
-                <span
-                  v-if="watermarkKind === 'text'"
-                  class="max-w-none font-bold"
-                  :style="tiledTextStyle"
-                >
-                  {{ watermarkTextContent }}
-                </span>
-                <img
-                  v-else
-                  :src="watermarkImageUrl"
-                  alt=""
-                  class="h-auto max-w-full"
-                  :style="tiledImageStyle"
-                />
-              </span>
-            </div>
+            </span>
           </div>
         </div>
+      </div>
 
-        <figcaption id="pdf-watermark-preview-caption" class="text-xs leading-5 text-muted-foreground">
-          {{ previewSummary }} 預覽是近似值；下載後請再確認輸出的 PDF。
-        </figcaption>
-      </figure>
-    </CardContent>
-  </Card>
+      <figcaption id="pdf-watermark-preview-caption" class="text-xs text-pretty text-muted-foreground">
+        <span class="sr-only">{{ previewSummary }}</span>
+        <span v-if="showPageSelectionNotice" class="font-medium text-foreground">此頁不在套用範圍，不會加上浮水印。</span>
+        預覽是近似值，下載後請再確認輸出的 PDF。
+      </figcaption>
+    </figure>
+
+    <template v-if="$slots.footer" #footer>
+      <slot name="footer" />
+    </template>
+  </ToolIsland>
 </template>
 
 <style scoped>
+/* 預覽凹槽是尺寸容器，頁面依凹槽的寬高等比例縮放，永遠完整顯示。 */
+.pdf-watermark-preview__stage {
+  container-type: size;
+}
+
+/* 頁面本身也是行內尺寸容器，浮水印文字用 cqw 依頁面寬度縮放。 */
 .pdf-watermark-preview__page {
+  aspect-ratio: var(--pdf-watermark-preview-ratio);
+  width: min(100cqw, calc(100cqh * var(--pdf-watermark-preview-ratio)));
   container-type: inline-size;
 }
 </style>

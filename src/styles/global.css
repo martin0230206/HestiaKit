@@ -28,12 +28,6 @@ body {
   margin: 0;
 }
 
-button,
-input,
-select {
-  font: inherit;
-}
-
 #app {
   min-height: 100svh;
 }
@@ -71,6 +65,12 @@ select {
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
+  /* 浮島語彙：bg-success、bg-island-result、bg-well-result、bg-switch-off、shadow-island。 */
+  --color-success: var(--success);
+  --color-island-result: var(--island-result);
+  --color-well-result: var(--well-result);
+  --color-switch-off: var(--switch-off);
+  --shadow-island: var(--shadow-control);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -92,7 +92,30 @@ select {
     cursor: pointer;
   }
 
+  /*
+   * 表單元素沿用頁面字型。必須放在 base layer：
+   * 若寫成未分層的規則，會蓋過 text-sm、font-medium、font-mono 這類 utility。
+   */
+  button,
+  input,
+  select,
   textarea {
     font: inherit;
+  }
+
+  /* 取消雙擊縮放的點擊延遲；仍保留捲動與雙指縮放。 */
+  html {
+    touch-action: manipulation;
+  }
+
+  /*
+   * 手機版面有黏在頂端的應用程式頂列與底部浮動動作條，
+   * 保留捲動內距，鍵盤聚焦或捲動到元素時才不會被它們蓋住。
+   * 斷點需與 src/composables/useAppViewport.ts 的 mobileViewportQuery 一致。
+   */
+  @media (max-width: 768px) {
+    html {
+      scroll-padding-block: 4rem calc(5.5rem + env(safe-area-inset-bottom, 0px));
+    }
   }
 }

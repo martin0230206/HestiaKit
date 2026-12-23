@@ -1,10 +1,20 @@
 <script setup lang="ts">
-import { CheckIcon, ClipboardIcon, FileTextIcon, SparklesIcon, Trash2Icon } from '@lucide/vue'
-import { Badge } from '@/components/ui/badge'
+import { computed, watch } from 'vue'
+import { CheckIcon, ClipboardIcon } from '@lucide/vue'
+import {
+  ToolActionBar,
+  ToolIsland,
+  ToolPage,
+  ToolSplit,
+  ToolStats,
+  ToolStatus,
+  toolWellClass,
+  type ToolStatusTone,
+} from '@/components/tool-page'
 import { Button } from '@/components/ui/button'
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/textarea'
-import { useClipboardMarkdown } from '@/composables/useClipboardMarkdown'
+import { useClipboardMarkdown, type ClipboardMarkdownPasteState } from '@/composables/useClipboardMarkdown'
+import { useTransientMessage } from '@/composables/useTransientMessage'
 
 const {
   clearSource,
@@ -23,124 +33,138 @@ const {
   source,
   statusLabel,
 } = useClipboardMarkdown()
+
+const { message: transientMessage, show: showTransientMessage, clear: clearTransientMessage } = useTransientMessage()
+
+/** 輸入或選項改變時 composable 會把複製狀態重設為 idle；此時一併清掉暫時訊息，避免「已複製」蓋住新的狀態或錯誤。 */
+watch(copyState, (state) => {
+  if (state === 'idle') {
+    clearTransientMessage()
+  }
+})
+
+/** 最近一次輸入來源的顯示名稱。 */
+const pasteStateLabels: Record<ClipboardMarkdownPasteState, string> = {
+  idle: '手動',
+  html: 'HTML',
+  plain: '純文字',
+  empty: '空白',
+}
+
+const hasSource = computed(() => Boolean(source.value.trim()))
+const canUseOutput = computed(() => Boolean(output.value) && isValid.value)
+
+/**
+ * 結果島頁尾顯示的狀態：暫時訊息優先，其次是等待貼上、轉換錯誤與轉換成功。
+ */
+const status = computed<{ tone: ToolStatusTone; text: string }>(() => {
+  if (transientMessage.value) {
+    return transientMessage.value
+  }
+
+  if (!isValid.value) {
+    return { tone: 'error', text: issue.value || statusLabel.value }
+  }
+
+  return { tone: hasSource.value ? 'success' : 'neutral', text: statusLabel.value }
+})
+
+/**
+ * 複製 Markdown，並在狀態區短暫顯示結果。
+ * 剪貼簿無法使用時顯示較久的錯誤訊息，提示改用手動選取。
+ */
+async function handleCopy() {
+  await copyOutput()
+
+  if (copyState.value === 'copied') {
+    showTransientMessage({ tone: 'success', text: '已複製' })
+  } else if (copyState.value === 'failed') {
+    showTransientMessage({ tone: 'error', text: '無法存取剪貼簿，請手動選取輸出內容複製' }, 6000)
+  }
+}
 </script>
 
 <template>
-  <section class="mx-auto grid w-full max-w-7xl gap-5">
-    <header class="space-y-1">
-      <h1 class="text-2xl font-semibold tracking-tight">剪貼簿轉 Markdown</h1>
-      <p class="text-sm text-muted-foreground">貼上網頁或純文字，在瀏覽器內轉成乾淨的 Markdown。</p>
-    </header>
+  <ToolPage title="剪貼簿轉 Markdown" description="貼上網頁、文件或純文字，轉成乾淨的 Markdown" fill>
+    <ToolSplit>
+      <template #start>
+        <ToolIsland title="來源">
+          <template #actions>
+            <Button variant="ghost" @click="loadSample">載入範例</Button>
+            <Button
+              variant="ghost"
+              class="text-destructive hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/15"
+              :disabled="!source"
+              @click="clearSource"
+            >
+              清空
+            </Button>
+          </template>
 
-    <Card>
-      <CardContent class="flex flex-wrap items-center gap-2 px-4 sm:px-5">
-        <Button variant="outline" @click="loadSample">
-          <SparklesIcon data-icon="inline-start" />
-          載入範例
-        </Button>
-        <Button variant="destructive" :disabled="!source" @click="clearSource">
-          <Trash2Icon data-icon="inline-start" />
-          清空
-        </Button>
-        <Button class="ml-auto" :disabled="!output || !isValid" @click="copyOutput">
-          <CheckIcon v-if="copyState === 'copied'" data-icon="inline-start" />
-          <ClipboardIcon v-else data-icon="inline-start" />
-          {{ copyState === 'copied' ? '已複製' : '複製 Markdown' }}
-        </Button>
-      </CardContent>
-    </Card>
+          <Textarea
+            v-model="source"
+            :class="[toolWellClass(), 'min-h-56 flex-1 resize-none field-sizing-fixed p-3 font-mono leading-relaxed md:min-h-[30svh] lg:min-h-48']"
+            name="clipboard-markdown-source"
+            placeholder="在這裡貼上含格式的網頁內容或純文字…"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+            aria-label="來源內容"
+            @input="handleManualInput"
+            @paste="handlePaste"
+          />
 
-    <div class="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1fr)_19rem]">
-      <main class="grid min-w-0 gap-5 lg:grid-cols-2">
-        <Card class="min-w-0">
-          <CardHeader class="border-b px-4 pb-4 sm:px-5">
-            <CardTitle>來源</CardTitle>
-            <CardDescription>可直接貼上含格式的網頁內容。</CardDescription>
-            <CardAction>
-              <Badge variant="outline">
-                <FileTextIcon />
-                {{ inputMode === 'html' ? 'HTML' : 'Text' }}
-              </Badge>
-            </CardAction>
-          </CardHeader>
-          <CardContent class="grid gap-4 px-4 sm:px-5">
-            <Textarea
-              v-model="source"
-              class="min-h-80 resize-y field-sizing-fixed leading-relaxed"
-              spellcheck="false"
-              autocomplete="off"
-              autocapitalize="off"
-              aria-label="來源內容"
-              @input="handleManualInput"
-              @paste="handlePaste"
+          <template #footer>
+            <ToolStats
+              :items="[
+                `來源 ${pasteStateLabels[pasteState]}`,
+                inputMode === 'html' ? '以 HTML 處理' : '以純文字處理',
+                `${inputStats.lines} 行`,
+                `${inputStats.characters} 字元`,
+              ]"
             />
-            <dl class="grid grid-cols-2 gap-3 text-sm">
-              <div class="rounded-lg bg-muted/50 p-3">
-                <dt class="text-muted-foreground">行數</dt>
-                <dd class="mt-1 font-mono text-base font-semibold">{{ inputStats.lines }}</dd>
-              </div>
-              <div class="rounded-lg bg-muted/50 p-3">
-                <dt class="text-muted-foreground">字元</dt>
-                <dd class="mt-1 font-mono text-base font-semibold">{{ inputStats.characters }}</dd>
-              </div>
-            </dl>
-          </CardContent>
-        </Card>
+          </template>
+        </ToolIsland>
+      </template>
 
-        <Card class="min-w-0">
-          <CardHeader class="border-b px-4 pb-4 sm:px-5">
-            <CardTitle>Markdown</CardTitle>
-            <CardDescription>轉換結果會隨來源內容更新。</CardDescription>
-            <CardAction>
-              <Button size="icon" :disabled="!output || !isValid" aria-label="複製 Markdown" @click="copyOutput">
-                <CheckIcon v-if="copyState === 'copied'" />
-                <ClipboardIcon v-else />
-              </Button>
-            </CardAction>
-          </CardHeader>
-          <CardContent class="grid gap-4 px-4 sm:px-5">
+      <template #end>
+        <ToolIsland variant="result" title="Markdown">
+          <div class="relative flex min-h-56 flex-1 flex-col md:min-h-[30svh] lg:min-h-48">
             <Textarea
               :model-value="output"
-              class="min-h-80 resize-y field-sizing-fixed font-mono leading-relaxed"
+              :class="[toolWellClass('result'), 'flex-1 resize-none field-sizing-fixed p-3 font-mono leading-relaxed']"
+              name="clipboard-markdown-output"
               readonly
               spellcheck="false"
               aria-label="Markdown 輸出內容"
             />
-            <dl class="grid grid-cols-3 gap-3 text-sm">
-              <div class="rounded-lg bg-muted/50 p-3">
-                <dt class="text-muted-foreground">行數</dt>
-                <dd class="mt-1 font-mono text-base font-semibold">{{ outputStats.lines }}</dd>
-              </div>
-              <div class="rounded-lg bg-muted/50 p-3">
-                <dt class="text-muted-foreground">字數</dt>
-                <dd class="mt-1 font-mono text-base font-semibold">{{ outputStats.words }}</dd>
-              </div>
-              <div class="rounded-lg bg-muted/50 p-3">
-                <dt class="text-muted-foreground">字元</dt>
-                <dd class="mt-1 font-mono text-base font-semibold">{{ outputStats.characters }}</dd>
-              </div>
-            </dl>
-          </CardContent>
-        </Card>
-      </main>
+            <p
+              v-if="!output"
+              class="pointer-events-none absolute inset-0 grid place-items-center px-4 text-center text-sm text-muted-foreground"
+              aria-hidden="true"
+            >
+              結果會顯示在這裡
+            </p>
+          </div>
 
-      <aside class="grid content-start gap-5" aria-label="轉換狀態">
-        <Card>
-          <CardHeader class="border-b px-4 pb-4">
-            <CardTitle>轉換狀態</CardTitle>
-            <CardAction><Badge :variant="isValid ? 'default' : 'destructive'">{{ statusLabel }}</Badge></CardAction>
-          </CardHeader>
-          <CardContent class="px-4">
-            <dl class="grid gap-4 text-sm">
-              <div class="flex items-center justify-between gap-3"><dt class="text-muted-foreground">來源</dt><dd class="font-medium">{{ pasteState === 'html' ? 'HTML' : pasteState === 'plain' ? '純文字' : pasteState === 'empty' ? '空白' : '手動' }}</dd></div>
-              <div class="flex items-center justify-between gap-3"><dt class="text-muted-foreground">處理方式</dt><dd class="font-medium">{{ inputMode === 'html' ? 'HTML' : '純文字' }}</dd></div>
-              <div class="flex items-center justify-between gap-3"><dt class="text-muted-foreground">輸出字元</dt><dd class="font-mono font-semibold">{{ outputStats.characters }}</dd></div>
-            </dl>
-            <p v-if="issue" class="mt-4 text-sm text-destructive">{{ issue }}</p>
-            <p v-if="copyState === 'failed'" class="mt-4 text-sm text-destructive">無法存取剪貼簿，請手動選取輸出內容複製。</p>
-          </CardContent>
-        </Card>
-      </aside>
-    </div>
-  </section>
+          <template #footer>
+            <ToolActionBar>
+              <ToolStatus
+                :tone="status.tone"
+                :text="status.text"
+                :stats="[`${outputStats.lines} 行`, `${outputStats.words} 字`, `${outputStats.characters} 字元`]"
+              />
+              <template #actions>
+                <Button size="lg" class="px-4" :disabled="!canUseOutput" @click="handleCopy">
+                  <CheckIcon v-if="transientMessage?.text === '已複製'" aria-hidden="true" />
+                  <ClipboardIcon v-else aria-hidden="true" />
+                  複製
+                </Button>
+              </template>
+            </ToolActionBar>
+          </template>
+        </ToolIsland>
+      </template>
+    </ToolSplit>
+  </ToolPage>
 </template>

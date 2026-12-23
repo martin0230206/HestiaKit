@@ -73,7 +73,18 @@ src/
       RangeControl.vue
       SegmentedControl.vue
       SwitchControl.vue
+    tool-page/                  # 工具頁共用版面元件
+      ToolPage.vue
+      ToolIsland.vue
+      ToolSplit.vue
+      ToolWell.vue
+      ToolStatus.vue
+      ToolStats.vue
+      ToolActionBar.vue
+      context.ts
+      index.ts
     navigation/
+      AppTopBar.vue
       SidebarNav.vue
     theme/
       ThemeToggle.vue
@@ -88,9 +99,12 @@ src/
   composables/
     use<ToolName>.ts            # 每個工具一個，例如 useJsonEditor.ts
     useTheme.ts
+    useAppViewport.ts           # 手機斷點與頂列動作容器
+    useTransientMessage.ts      # 「已複製」這類暫時狀態訊息
   utils/
     <tool>.ts                   # 每個工具的核心邏輯，例如 jsonEditor.ts
     <tool>.test.ts
+    toolSearch.ts               # 側欄工具搜尋的過濾邏輯
   workers/
     pdfWatermark.worker.ts
   lib/
@@ -116,7 +130,8 @@ docs/                           # 工具選型與研究紀錄
 - `src/views/`：頁面級元件，一個工具原則上對應一個 view。
 - `src/components/ui/`：以 shadcn-vue CLI 產生的基礎元件（Button、Card、Textarea、Sidebar 等），依 `components.json` 設定管理。
 - `src/components/forms/`：可跨工具重用的表單控制元件，內部包裝 `ui/` 的 Slider、ToggleGroup、Switch。
-- `src/components/navigation/`：導覽元件。
+- `src/components/tool-page/`：工具頁共用版面元件，所有工具頁都以它們組成，詳見「工具頁版面規格」。
+- `src/components/navigation/`：導覽元件，包含側欄（含工具搜尋）與手機頂列。
 - `src/components/theme/`：主題相關 UI 元件。
 - `src/components/<tool>/`：特定工具專用但可拆分的子元件。
 - `src/composables/`：Vue reactive 狀態、瀏覽器 API 串接、跨元件互動邏輯。
@@ -134,7 +149,7 @@ docs/                           # 工具選型與研究紀錄
 1. 在 `src/utils/` 新增工具核心邏輯。
 2. 在 `src/utils/` 新增對應測試，檔名使用 `<tool>.test.ts`。
 3. 若工具有較多互動狀態，在 `src/composables/` 新增 `use<ToolName>.ts`。
-4. 在 `src/views/` 新增 `<ToolName>View.vue`。
+4. 在 `src/views/` 新增 `<ToolName>View.vue`，以 `src/components/tool-page/` 的元件組成版面。
 5. 若頁面需要拆分專用子元件，放在 `src/components/<tool>/`。
 6. 若有會阻塞主執行緒的重運算，在 `src/workers/` 新增 worker。
 7. 在 `src/tools/index.ts` 註冊工具。
@@ -212,6 +227,34 @@ Utils 應承擔：
 - 側欄導覽必須由 `src/tools/index.ts` 產生，不在 `SidebarNav.vue` 手寫工具清單。
 - 介面文字使用正體中文；技術縮寫或標準名稱可保留原文。
 - 確保桌面與手機寬度下文字不重疊、不溢出主要控制項。
+
+## 工具頁版面規格
+
+所有工具頁採用同一套「浮島」版面：每個工具是畫布上兩三張浮起的圓角卡片，只有結果那一張帶主色。新增或修改工具頁時應沿用，不另起一套排法。可參考 `Base64View.vue`（輸入與輸出兩島填滿高度）與 `Md5View.vue`（下方多一張島）。
+
+區塊順序固定為：頁內標題與一行說明、選項、輸入島、結果島。
+
+共用元件（由 `@/components/tool-page` 匯入，各檔案有 JSDoc）：
+
+- `ToolPage`：頁內標題、說明、`#actions`（頁面動作，手機會移到頂列，以 slot prop `compact` 切成圖示按鈕）、`#options`（選項，不包卡片）。`fill` 用於輸入與輸出兩島的頁面，`lockHeight` 用於需要島內捲動的工作區。
+- `ToolIsland`：浮島。`variant="result"` 是結果島；`#actions` 是標題列右側動作，`#footer` 是頁尾。
+- `ToolSplit`：輸入與結果兩島並排（`lg` 以上），`#divider` 放兩島之間的控制。
+- `ToolWell`、`toolWellClass()`：凹槽，用於文字區、唯讀輸出、開關格與上傳區。
+- `ToolStatus`、`ToolStats`：狀態與統計。
+- `ToolActionBar`：結果島頁尾的動作列，左側狀態、右側主要動作；手機會成為底部浮動動作條。每頁只放一個。
+
+版面規則：
+
+- 表面只有三層：畫布、浮島、凹槽，靠底色差區分。凹槽不加框線，浮島內不再放浮島或有框卡片。上傳區的虛線框與 `Alert` 是例外。
+- 每頁只有一顆實心主色按鈕，放在 `ToolActionBar` 右側。次要動作用 outline 或 ghost；清空、移除等破壞性動作用 ghost 加 destructive 文字色。同一個動作不提供兩個入口。
+- 有效性、統計、進度與「已複製」這類暫時訊息集中在 `ToolStatus`，不使用散落的 Badge 或獨立狀態卡。狀態以圖示或圓點加文字呈現，不只靠顏色。統計以間距分隔，每項是數字加單位。
+- 圓角：浮島 `rounded-2xl`，凹槽與按鈕 `rounded-lg`；`rounded-full` 只用於分段控制、搜尋框、側欄項目、膠囊開關與計數。
+- 字級：內文、按鈕與輸入至少 `text-sm`，`text-xs` 只用於統計與輔助說明。不使用 `uppercase` 與加寬字距。等寬字只用於結果與編輯區。
+- 頁面說明維持一行。隱私說明只出現在側欄底部與檔案上傳區。
+- 手機上可點擊目標至少 40px 高，主要動作與頂列按鈕至少 44px。
+- DOM 順序要與視覺順序一致，不以 CSS `order` 調換區塊。
+- 過場只用於回應操作，時間 150 至 200ms，並加上 `motion-reduce:transition-none`。
+- 1280×800 下不捲動就要同時看到輸入、結果與主要動作。
 
 ## 測試規格
 

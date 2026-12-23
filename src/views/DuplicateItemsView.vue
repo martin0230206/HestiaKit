@@ -1,11 +1,21 @@
 <script setup lang="ts">
-import { CheckIcon, ClipboardIcon, SparklesIcon, Trash2Icon } from '@lucide/vue'
+import { computed, watch } from 'vue'
+import { CheckIcon, ClipboardIcon } from '@lucide/vue'
 import SwitchControl from '@/components/forms/SwitchControl.vue'
-import { Badge } from '@/components/ui/badge'
+import {
+  ToolActionBar,
+  ToolIsland,
+  ToolPage,
+  ToolSplit,
+  ToolStats,
+  ToolStatus,
+  toolWellClass,
+  type ToolStatusTone,
+} from '@/components/tool-page'
 import { Button } from '@/components/ui/button'
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/textarea'
 import { useDuplicateItems } from '@/composables/useDuplicateItems'
+import { useTransientMessage } from '@/composables/useTransientMessage'
 
 const {
   clearSource,
@@ -22,125 +32,139 @@ const {
   statusLabel,
   trimItems,
 } = useDuplicateItems()
+
+const { message: transientMessage, show: showTransientMessage, clear: clearTransientMessage } = useTransientMessage()
+
+/** 輸入或選項改變時 composable 會把複製狀態重設為 idle；此時一併清掉暫時訊息，避免「已複製」蓋住新的狀態或錯誤。 */
+watch(copyState, (state) => {
+  if (state === 'idle') {
+    clearTransientMessage()
+  }
+})
+
+/**
+ * 選項列的比對設定：每一項是畫布上的膠囊開關，`description` 作為滑鼠提示。
+ */
+const matchOptions = [
+  { model: trimItems, label: '修剪前後空白', description: '移除每列前後空白再比對' },
+  { model: ignoreEmptyItems, label: '忽略空白列', description: '空白項目不輸出' },
+  { model: ignoreCase, label: '不分大小寫', description: 'Apple 與 apple 視為相同' },
+]
+
+/**
+ * 結果島頁尾顯示的狀態：暫時訊息優先，否則顯示去重結果（等待輸入、沒有重複、已去除重複）。
+ */
+const status = computed<{ tone: ToolStatusTone; text: string }>(() => {
+  if (transientMessage.value) {
+    return transientMessage.value
+  }
+
+  return { tone: source.value ? 'success' : 'neutral', text: statusLabel.value }
+})
+
+/**
+ * 複製去重結果，並在狀態區短暫顯示結果。
+ * 剪貼簿無法使用時顯示較久的錯誤訊息，提示改用手動選取。
+ */
+async function handleCopy() {
+  await copyOutput()
+
+  if (copyState.value === 'copied') {
+    showTransientMessage({ tone: 'success', text: '已複製' })
+  } else if (copyState.value === 'failed') {
+    showTransientMessage({ tone: 'error', text: '無法存取剪貼簿，請手動選取輸出內容複製' }, 6000)
+  }
+}
 </script>
 
 <template>
-  <section class="mx-auto grid w-full max-w-7xl gap-5">
-    <header class="space-y-1">
-      <h1 class="text-2xl font-semibold tracking-tight">去除重複項目</h1>
-      <p class="text-sm text-muted-foreground">逐行整理清單，保留第一次出現的項目。</p>
-    </header>
+  <ToolPage title="去除重複項目" description="逐行比對清單，保留每個項目第一次出現的位置" fill>
+    <template #options>
+      <SwitchControl
+        v-for="option in matchOptions"
+        :key="option.label"
+        v-model="option.model.value"
+        variant="pill"
+        :label="option.label"
+        :description="option.description"
+      />
+    </template>
 
-    <Card>
-      <CardContent class="flex flex-wrap items-center gap-2 px-4 sm:px-5">
-        <Button variant="outline" @click="loadSample">
-          <SparklesIcon data-icon="inline-start" />
-          載入範例
-        </Button>
-        <Button variant="destructive" :disabled="!source" @click="clearSource">
-          <Trash2Icon data-icon="inline-start" />
-          清空
-        </Button>
-        <Button class="ml-auto" :disabled="!output" @click="copyOutput">
-          <CheckIcon v-if="copyState === 'copied'" data-icon="inline-start" />
-          <ClipboardIcon v-else data-icon="inline-start" />
-          {{ copyState === 'copied' ? '已複製' : '複製結果' }}
-        </Button>
-      </CardContent>
-    </Card>
+    <ToolSplit>
+      <template #start>
+        <ToolIsland title="項目清單">
+          <template #actions>
+            <Button variant="ghost" @click="loadSample">載入範例</Button>
+            <Button
+              variant="ghost"
+              class="text-destructive hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/15"
+              :disabled="!source"
+              @click="clearSource"
+            >
+              清空
+            </Button>
+          </template>
 
-    <div class="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1fr)_19rem]">
-      <main class="grid min-w-0 gap-5 lg:grid-cols-2">
-        <Card class="min-w-0">
-          <CardHeader class="border-b px-4 pb-4 sm:px-5">
-            <CardTitle>項目清單</CardTitle>
-            <CardDescription>每行輸入一筆項目。</CardDescription>
-          </CardHeader>
-          <CardContent class="grid gap-4 px-4 sm:px-5">
-            <Textarea
-              v-model="source"
-              class="min-h-80 resize-y field-sizing-fixed font-mono leading-relaxed"
-              spellcheck="false"
-              autocomplete="off"
-              autocapitalize="off"
-              aria-label="輸入項目，每行一筆"
-            />
-            <dl class="grid grid-cols-2 gap-3 text-sm">
-              <div class="rounded-lg bg-muted/50 p-3">
-                <dt class="text-muted-foreground">項目</dt>
-                <dd class="mt-1 font-mono text-base font-semibold">{{ sourceStats.items }}</dd>
-              </div>
-              <div class="rounded-lg bg-muted/50 p-3">
-                <dt class="text-muted-foreground">字元</dt>
-                <dd class="mt-1 font-mono text-base font-semibold">{{ sourceStats.characters }}</dd>
-              </div>
-            </dl>
-          </CardContent>
-        </Card>
+          <Textarea
+            v-model="source"
+            :class="[toolWellClass(), 'min-h-56 flex-1 resize-none field-sizing-fixed p-3 font-mono leading-relaxed md:min-h-[30svh] lg:min-h-48']"
+            name="duplicate-items-source"
+            placeholder="每行輸入一筆項目…"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+            aria-label="輸入項目，每行一筆"
+          />
 
-        <Card class="min-w-0">
-          <CardHeader class="border-b px-4 pb-4 sm:px-5">
-            <CardTitle>唯一項目</CardTitle>
-            <CardDescription>依原始順序輸出去重結果。</CardDescription>
-            <CardAction>
-              <Button size="icon" :disabled="!output" aria-label="複製結果" @click="copyOutput">
-                <CheckIcon v-if="copyState === 'copied'" />
-                <ClipboardIcon v-else />
-              </Button>
-            </CardAction>
-          </CardHeader>
-          <CardContent class="grid gap-4 px-4 sm:px-5">
+          <template #footer>
+            <ToolStats :items="[`${sourceStats.items} 項`, `${sourceStats.characters} 字元`]" />
+          </template>
+        </ToolIsland>
+      </template>
+
+      <template #end>
+        <ToolIsland variant="result" title="唯一項目">
+          <div class="relative flex min-h-56 flex-1 flex-col md:min-h-[30svh] lg:min-h-48">
             <Textarea
               :model-value="output"
-              class="min-h-80 resize-y field-sizing-fixed font-mono leading-relaxed"
+              :class="[toolWellClass('result'), 'flex-1 resize-none field-sizing-fixed p-3 font-mono leading-relaxed']"
+              name="duplicate-items-output"
               readonly
               spellcheck="false"
               aria-label="去重後項目"
             />
-            <dl class="grid grid-cols-2 gap-3 text-sm">
-              <div class="rounded-lg bg-muted/50 p-3">
-                <dt class="text-muted-foreground">項目</dt>
-                <dd class="mt-1 font-mono text-base font-semibold">{{ outputStats.items }}</dd>
-              </div>
-              <div class="rounded-lg bg-muted/50 p-3">
-                <dt class="text-muted-foreground">字元</dt>
-                <dd class="mt-1 font-mono text-base font-semibold">{{ outputStats.characters }}</dd>
-              </div>
-            </dl>
-          </CardContent>
-        </Card>
-      </main>
-
-      <aside class="grid content-start gap-5" aria-label="去重設定">
-        <Card>
-          <CardHeader class="border-b px-4 pb-4">
-            <CardTitle>比對設定</CardTitle>
-            <CardAction><Badge :variant="source ? 'default' : 'secondary'">{{ statusLabel }}</Badge></CardAction>
-          </CardHeader>
-          <CardContent class="grid gap-3 px-4">
-            <SwitchControl v-model="trimItems" label="修剪空白" description="移除每列前後空白再比對" />
-            <SwitchControl v-model="ignoreEmptyItems" label="忽略空白列" description="空白項目不輸出" />
-            <SwitchControl v-model="ignoreCase" label="不分大小寫" description="Apple 與 apple 視為相同" />
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader class="border-b px-4 pb-4">
-            <CardTitle>處理摘要</CardTitle>
-          </CardHeader>
-          <CardContent class="px-4">
-            <dl class="grid grid-cols-2 gap-3 text-sm">
-              <div><dt class="text-muted-foreground">原始項目</dt><dd class="font-mono font-semibold">{{ stats.sourceItems }}</dd></div>
-              <div><dt class="text-muted-foreground">唯一項目</dt><dd class="font-mono font-semibold">{{ stats.outputItems }}</dd></div>
-              <div><dt class="text-muted-foreground">重複項目</dt><dd class="font-mono font-semibold">{{ stats.duplicateItems }}</dd></div>
-              <div><dt class="text-muted-foreground">略過空白</dt><dd class="font-mono font-semibold">{{ stats.skippedEmptyItems }}</dd></div>
-            </dl>
-            <p v-if="copyState === 'failed'" class="mt-4 text-sm text-destructive">
-              無法存取剪貼簿，請手動選取輸出內容複製。
+            <p
+              v-if="!output"
+              class="pointer-events-none absolute inset-0 grid place-items-center px-4 text-center text-sm text-muted-foreground"
+              aria-hidden="true"
+            >
+              結果會顯示在這裡
             </p>
-          </CardContent>
-        </Card>
-      </aside>
-    </div>
-  </section>
+          </div>
+
+          <template #footer>
+            <ToolActionBar>
+              <ToolStatus
+                :tone="status.tone"
+                :text="status.text"
+                :stats="[
+                  `${outputStats.items} 項`,
+                  `重複 ${stats.duplicateItems}`,
+                  `略過空白 ${stats.skippedEmptyItems}`,
+                  `${outputStats.characters} 字元`,
+                ]"
+              />
+              <template #actions>
+                <Button size="lg" class="px-4" :disabled="!output" @click="handleCopy">
+                  <CheckIcon v-if="transientMessage?.text === '已複製'" aria-hidden="true" />
+                  <ClipboardIcon v-else aria-hidden="true" />
+                  複製
+                </Button>
+              </template>
+            </ToolActionBar>
+          </template>
+        </ToolIsland>
+      </template>
+    </ToolSplit>
+  </ToolPage>
 </template>

@@ -47,8 +47,8 @@ const selectedOption = computed(() => options.find((option) => option.value === 
   <DropdownMenu>
     <DropdownMenuTrigger as-child>
       <Button
-        variant="outline"
-        class="w-full justify-start gap-2 bg-sidebar group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2!"
+        variant="ghost"
+        class="h-9 w-full justify-start gap-2 rounded-full px-3 hover:bg-foreground/5 aria-expanded:bg-foreground/5 dark:hover:bg-foreground/5 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2!"
         aria-label="切換顯示主題"
       >
         <component :is="selectedOption.icon" class="size-4 shrink-0" />

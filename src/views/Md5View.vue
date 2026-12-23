@@ -1,11 +1,23 @@
 <script setup lang="ts">
-import { CheckIcon, ClipboardIcon, HashIcon, HistoryIcon, SaveIcon, Trash2Icon } from '@lucide/vue'
+import { computed } from 'vue'
+import { CheckIcon, ClipboardIcon, SaveIcon, Trash2Icon } from '@lucide/vue'
 import SegmentedControl from '@/components/forms/SegmentedControl.vue'
+import {
+  ToolActionBar,
+  ToolIsland,
+  ToolPage,
+  ToolSplit,
+  ToolStats,
+  ToolStatus,
+  ToolWell,
+  toolWellClass,
+  type ToolStatusTone,
+} from '@/components/tool-page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/textarea'
 import { useMd5, type Md5HistoryRecord } from '@/composables/useMd5'
+import { useTransientMessage, type TransientMessage } from '@/composables/useTransientMessage'
 
 const {
   clearHistory,
@@ -25,95 +37,207 @@ const {
   sourceStats,
 } = useMd5()
 
-function formatRecordDate(value: string) {
-  return new Intl.DateTimeFormat('zh-TW', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(value))
+const { message: transientMessage, show: showTransientMessage } = useTransientMessage()
+
+/** 「記錄本次」各種結果對應的暫時訊息。 */
+const historyMessages: Record<Exclude<typeof historyState.value, 'idle'>, TransientMessage> = {
+  saved: { tone: 'success', text: '已加入紀錄' },
+  duplicate: { tone: 'success', text: '已移到紀錄最上方' },
+  empty: { tone: 'error', text: '沒有可記錄的內容' },
 }
 
+const recordDateFormatter = new Intl.DateTimeFormat('zh-TW', {
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+})
+
+/**
+ * 結果島頁尾顯示的狀態：暫時訊息優先，否則說明目前雜湊的來源。
+ * MD5 對空字串也有雜湊值，因此空白輸入仍是可複製的有效結果。
+ */
+const status = computed<{ tone: ToolStatusTone; text: string }>(() => {
+  if (transientMessage.value) {
+    return transientMessage.value
+  }
+
+  return source.value ? { tone: 'success', text: '已產生雜湊' } : { tone: 'neutral', text: '空白輸入的雜湊' }
+})
+
+/**
+ * 把紀錄的 ISO 時間字串格式化成「月/日 時:分」。
+ *
+ * @param value ISO 8601 時間字串。
+ */
+function formatRecordDate(value: string) {
+  return recordDateFormatter.format(new Date(value))
+}
+
+/** 取得紀錄的大小寫名稱。 */
 function getLetterCaseLabel(record: Md5HistoryRecord) {
   return record.letterCase === 'upper' ? '大寫' : '小寫'
+}
+
+/**
+ * 複製雜湊值，並在狀態區短暫顯示結果。
+ * 剪貼簿無法使用時顯示較久的錯誤訊息，提示改用手動選取。
+ */
+async function handleCopy() {
+  await copyOutput()
+
+  if (copyState.value === 'copied') {
+    showTransientMessage({ tone: 'success', text: '已複製' })
+  } else if (copyState.value === 'failed') {
+    showTransientMessage({ tone: 'error', text: '無法存取剪貼簿，請手動選取雜湊值複製' }, 6000)
+  }
+}
+
+/** 把目前的雜湊加入紀錄，並在狀態區短暫顯示結果。 */
+function handleSave() {
+  saveHistoryRecord()
+
+  if (historyState.value !== 'idle') {
+    showTransientMessage(historyMessages[historyState.value])
+  }
 }
 </script>
 
 <template>
-  <section class="mx-auto grid w-full max-w-7xl gap-5">
-    <header class="space-y-1">
-      <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">MD5 雜湊</h1>
-      <p class="text-sm text-muted-foreground">在本機快速產生 MD5 雜湊值，支援大小寫輸出與有限紀錄。</p>
-    </header>
+  <ToolPage title="MD5 雜湊" description="在本機產生 MD5 雜湊值，可切換大小寫並保留有限紀錄">
+    <template #actions="{ compact }">
+      <Button
+        variant="outline"
+        :size="compact ? 'icon-lg' : 'lg'"
+        :class="compact ? '' : 'px-3'"
+        :disabled="!source"
+        :aria-label="compact ? '記錄本次' : undefined"
+        @click="handleSave"
+      >
+        <SaveIcon aria-hidden="true" />
+        <span v-if="!compact">記錄本次</span>
+      </Button>
+    </template>
 
-    <Card>
-      <CardContent class="grid gap-5 px-4 sm:px-5 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
-        <SegmentedControl v-model="letterCase" label="輸出格式" :options="md5LetterCaseOptions" />
-        <div class="flex flex-wrap items-center justify-end gap-3">
-          <Badge variant="secondary"><span class="size-1.5 rounded-full bg-emerald-500"></span>可產生雜湊</Badge>
-          <Button :disabled="!source" @click="saveHistoryRecord"><SaveIcon />記錄本次</Button>
-        </div>
-        <div v-if="copyState === 'failed' || historyState !== 'idle'" class="md:col-span-2" aria-live="polite">
-          <p v-if="copyState === 'failed'" class="text-sm text-destructive">無法存取剪貼簿，請手動選取輸出內容複製。</p>
-          <p v-if="historyState === 'saved'" class="text-sm text-muted-foreground">已加入紀錄。</p>
-          <p v-if="historyState === 'duplicate'" class="text-sm text-muted-foreground">已移到紀錄最上方。</p>
-          <p v-if="historyState === 'empty'" class="text-sm text-destructive">沒有可記錄的內容。</p>
-        </div>
-      </CardContent>
-    </Card>
+    <template #options>
+      <SegmentedControl v-model="letterCase" label="輸出格式" :options="md5LetterCaseOptions" hide-label fit />
+    </template>
 
-    <div class="grid gap-5 lg:grid-cols-2" aria-label="MD5 雜湊產生器">
-      <Card class="min-w-0">
-        <CardHeader class="border-b px-4 pb-4 sm:px-5">
-          <div><p class="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">Input</p><CardTitle class="mt-1">輸入</CardTitle></div>
-          <CardAction><Button variant="outline" :disabled="!source" @click="clearSource">清空</Button></CardAction>
-        </CardHeader>
-        <CardContent class="grid gap-4 px-4 sm:px-5">
-          <Textarea v-model="source" class="min-h-72 resize-y field-sizing-fixed font-mono leading-relaxed" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="MD5 輸入內容" />
-          <dl class="flex gap-6 text-xs text-muted-foreground">
-            <div class="flex gap-2"><dt>字元</dt><dd class="font-mono text-foreground">{{ sourceStats.characters }}</dd></div>
-            <div class="flex gap-2"><dt>位元組</dt><dd class="font-mono text-foreground">{{ sourceStats.bytes }}</dd></div>
-          </dl>
-        </CardContent>
-      </Card>
-
-      <Card class="min-w-0">
-        <CardHeader class="border-b px-4 pb-4 sm:px-5">
-          <div><p class="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">Output</p><CardTitle class="mt-1">輸出</CardTitle></div>
-          <CardAction>
-            <Button size="icon" aria-label="複製 MD5" :title="copyState === 'copied' ? '已複製' : '複製 MD5'" :disabled="!output" @click="copyOutput">
-              <CheckIcon v-if="copyState === 'copied'" /><ClipboardIcon v-else />
+    <ToolSplit>
+      <template #start>
+        <ToolIsland title="輸入">
+          <template #actions>
+            <Button
+              variant="ghost"
+              class="text-destructive hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/15"
+              :disabled="!source"
+              @click="clearSource"
+            >
+              清空
             </Button>
-          </CardAction>
-        </CardHeader>
-        <CardContent class="grid gap-4 px-4 sm:px-5">
-          <div class="flex min-h-72 items-center justify-center rounded-lg border bg-muted/30 p-6">
-            <p class="max-w-full break-all text-center font-mono text-xl font-semibold tracking-wide">{{ output || '輸入內容後會在這裡顯示雜湊值' }}</p>
-          </div>
-          <dl class="flex gap-6 text-xs text-muted-foreground">
-            <div class="flex gap-2"><dt>字元</dt><dd class="font-mono text-foreground">{{ outputStats.characters }}</dd></div>
-            <div class="flex gap-2"><dt>位元組</dt><dd class="font-mono text-foreground">{{ outputStats.bytes }}</dd></div>
-          </dl>
-        </CardContent>
-      </Card>
-    </div>
+          </template>
 
-    <Card aria-label="雜湊紀錄">
-      <CardHeader class="border-b px-4 pb-4 sm:px-5">
-        <div class="flex items-center gap-3"><span class="flex size-8 items-center justify-center rounded-lg bg-accent text-accent-foreground"><HistoryIcon class="size-4" /></span><div><CardTitle>雜湊紀錄</CardTitle><p class="mt-1 text-xs text-muted-foreground">{{ history.length }} 筆本機紀錄</p></div></div>
-        <CardAction><Button variant="ghost" size="sm" :disabled="history.length === 0" @click="clearHistory"><Trash2Icon />全部刪除</Button></CardAction>
-      </CardHeader>
-      <CardContent class="px-4 sm:px-5">
-        <div v-if="history.length === 0" class="py-8 text-center text-sm text-muted-foreground">尚無紀錄</div>
-        <div v-else class="divide-y">
-          <article v-for="record in history" :key="record.id" class="flex items-start gap-2 py-3">
-            <Button variant="ghost" class="h-auto min-w-0 flex-1 justify-start whitespace-normal px-2 py-2 text-left" @click="loadHistoryRecord(record)">
-              <span class="grid min-w-0 gap-2"><span class="text-xs text-muted-foreground">{{ getLetterCaseLabel(record) }} · {{ formatRecordDate(record.createdAt) }}</span><span class="grid min-w-0 gap-1 font-mono text-xs sm:grid-cols-2 sm:gap-4"><span class="truncate"><span class="mr-2 text-muted-foreground">輸入</span>{{ record.input }}</span><span class="truncate"><HashIcon class="mr-2 inline size-3 text-muted-foreground" />{{ record.output }}</span></span></span>
-            </Button>
-            <Button variant="ghost" size="icon" aria-label="刪除紀錄" title="刪除紀錄" @click="deleteHistoryRecord(record.id)"><Trash2Icon /></Button>
-          </article>
-        </div>
-      </CardContent>
-    </Card>
-  </section>
+          <Textarea
+            v-model="source"
+            :class="[toolWellClass(), 'min-h-40 flex-1 resize-none field-sizing-fixed p-3 font-mono leading-relaxed md:min-h-[30svh] lg:min-h-56']"
+            name="md5-source"
+            placeholder="輸入或貼上要計算雜湊的文字…"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+            aria-label="MD5 輸入內容"
+          />
+
+          <template #footer>
+            <ToolStats :items="[`${sourceStats.characters} 字元`, `${sourceStats.bytes} 位元組`]" />
+          </template>
+        </ToolIsland>
+      </template>
+
+      <template #end>
+        <ToolIsland variant="result" title="雜湊值">
+          <ToolWell class="grid min-h-32 flex-1 place-items-center p-5 md:min-h-[30svh] lg:min-h-56">
+            <!-- xl 以下寬度固定為 16 個等寬字元，32 字元的雜湊整齊斷成兩行；xl 以上放得下就顯示成一行。只影響顯示，選取或複製的內容不含換行。 -->
+            <output
+              class="w-[16ch] max-w-full font-mono text-lg leading-relaxed font-medium break-all text-card-foreground select-all sm:text-xl xl:w-auto xl:text-lg 2xl:text-2xl"
+              aria-label="MD5 雜湊值"
+              translate="no"
+            >
+              {{ output }}
+            </output>
+          </ToolWell>
+
+          <template #footer>
+            <ToolActionBar>
+              <ToolStatus :tone="status.tone" :text="status.text" :stats="[`${outputStats.characters} 字元`]" />
+              <template #actions>
+                <Button size="lg" class="px-4" :disabled="!output" @click="handleCopy">
+                  <CheckIcon v-if="transientMessage?.text === '已複製'" aria-hidden="true" />
+                  <ClipboardIcon v-else aria-hidden="true" />
+                  複製
+                </Button>
+              </template>
+            </ToolActionBar>
+          </template>
+        </ToolIsland>
+      </template>
+    </ToolSplit>
+
+    <ToolIsland title="雜湊紀錄">
+      <template #actions>
+        <Badge variant="secondary" class="bg-foreground/[0.07] mr-1 tabular-nums" :aria-label="`共 ${history.length} 筆`">
+          {{ history.length }}
+        </Badge>
+        <Button
+          v-if="history.length > 0"
+          variant="ghost"
+          class="text-destructive hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/15"
+          @click="clearHistory"
+        >
+          <Trash2Icon aria-hidden="true" />
+          清空全部紀錄
+        </Button>
+      </template>
+
+      <p v-if="history.length === 0" class="py-6 text-center text-sm text-muted-foreground">
+        還沒有紀錄。按「記錄本次」把目前的雜湊存下來，紀錄只保存在這台裝置。
+      </p>
+      <ul v-else class="-mx-2 grid gap-1">
+        <li v-for="record in history" :key="record.id" class="flex items-start gap-1">
+          <Button
+            variant="ghost"
+            class="h-auto min-w-0 flex-1 justify-start px-3 py-2.5 text-left font-normal whitespace-normal"
+            @click="loadHistoryRecord(record)"
+          >
+            <span class="grid min-w-0 flex-1 gap-1.5">
+              <span class="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+                <span>{{ getLetterCaseLabel(record) }}</span>
+                <span>{{ formatRecordDate(record.createdAt) }}</span>
+              </span>
+              <span class="grid min-w-0 gap-1 text-sm sm:grid-cols-2 sm:gap-4">
+                <span class="flex min-w-0 gap-2">
+                  <span class="shrink-0 text-muted-foreground">輸入</span>
+                  <span class="truncate font-mono">{{ record.input }}</span>
+                </span>
+                <span class="flex min-w-0 gap-2">
+                  <span class="shrink-0 text-muted-foreground">雜湊</span>
+                  <span class="truncate font-mono">{{ record.output }}</span>
+                </span>
+              </span>
+            </span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-lg"
+            class="mt-1 shrink-0 text-muted-foreground"
+            aria-label="刪除這筆紀錄"
+            title="刪除這筆紀錄"
+            @click="deleteHistoryRecord(record.id)"
+          >
+            <Trash2Icon aria-hidden="true" />
+          </Button>
+        </li>
+      </ul>
+    </ToolIsland>
+  </ToolPage>
 </template>
