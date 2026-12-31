@@ -37,6 +37,7 @@ docker compose down
 - JSON 編輯器：支援文字與樹狀檢視、展開/收合、格式化、壓縮、排序 key、即時驗證、本機匯入與下載。
 - JSON 轉表格：支援保守、攤平與多表格模式，將 JSON 陣列、物件與基本型別轉換成 Markdown 表格。
 - 剪貼簿轉 Markdown：支援 HTML 與純文字貼上後轉換成 Markdown。
+- Markdown 轉 PDF：支援 GFM 表格、待辦清單與程式碼區塊，產生可選取文字的 PDF，可設定紙張、文字大小、邊界與頁碼。
 
 ## 開發文件
 

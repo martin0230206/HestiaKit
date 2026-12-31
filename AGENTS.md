@@ -30,8 +30,11 @@ HestiaKit 是隱私優先的純前端瀏覽器工具箱。所有工具必須在�
 工具專用的第三方函式庫：
 
 - `pdfjs-dist`：讀取與轉譯 PDF。
-- `@pdfme/pdf-lib`：寫入 PDF 浮水印。
-- `fflate`：壓縮打包輸出檔。
+- `@pdfme/pdf-lib`：寫入 PDF 浮水印，以及產生 Markdown 轉 PDF 的文件。
+- `fflate`：壓縮打包輸出檔，以及解開 WOFF 字型。
+- `marked`：解析 Markdown（只用 lexer，不產生 HTML）。
+- `fontkit`：讀取字型並把用到的字形子集化後嵌入 PDF。
+- `@fontsource/noto-sans-tc`、`@fontsource/noto-sans-mono`：Markdown 轉 PDF 使用的字型，隨站提供，只在用到時載入。固定使用 5.x，6.x 只提供 WOFF2，`fontkit` 無法正確子集化。
 - `turndown`、`turndown-plugin-gfm`：把剪貼簿 HTML 轉成 Markdown。
 
 ## 核心原則
@@ -92,6 +95,9 @@ src/
       Base64HistoryDrawer.vue
     json-editor/
       JsonTreeNode.vue
+    markdown-pdf/
+      MarkdownPdfPreview.vue
+      MarkdownPdfPreviewPage.vue
     pdf-image-converter/
       ConversionRiskDialog.vue
     pdf-watermark/
@@ -106,10 +112,12 @@ src/
     <tool>.test.ts
     toolSearch.ts               # 側欄工具搜尋的過濾邏輯
   workers/
+    markdownPdf.worker.ts
     pdfWatermark.worker.ts
   lib/
     utils.ts                    # shadcn-vue 的 cn() class 合併 helper
   types/
+    fontkit.d.ts
     turndown-plugin-gfm.d.ts
   styles/
     theme.css
@@ -136,7 +144,7 @@ docs/                           # 工具選型與研究紀錄
 - `src/components/<tool>/`：特定工具專用但可拆分的子元件。
 - `src/composables/`：Vue reactive 狀態、瀏覽器 API 串接、跨元件互動邏輯。
 - `src/utils/`：不依賴 Vue 的純邏輯、資料轉換、解析、產生器與測試。
-- `src/workers/`：Web Worker 進入點，用於會阻塞主執行緒的重運算，例如 PDF 浮水印寫入。
+- `src/workers/`：Web Worker 進入點，用於會阻塞主執行緒的重運算，例如 PDF 浮水印寫入、Markdown 排版與 PDF 產生。
 - `src/lib/`：shadcn-vue 元件共用的 helper，不放工具邏輯。
 - `src/types/`：缺少型別宣告的第三方套件補充宣告。
 - `src/styles/`：全域樣式與設計 token。
@@ -174,7 +182,7 @@ docs/                           # 工具選型與研究紀錄
 - `security`（安全工具）：密碼產生器、金鑰或安全輔助工具。
 - `encoding`（編碼與雜湊）：Base64、MD5、URL、Hex、SHA 等編碼、解碼、雜湊工具。
 - `data-text`（資料與文字）：JSON、CSV、Markdown、清單等資料與文字的編輯、轉換、檢視工具。
-- `pdf`（PDF 工具）：PDF 轉圖片、浮水印等 PDF 處理工具。
+- `pdf`（PDF 工具）：Markdown 轉 PDF、PDF 轉圖片、浮水印等 PDF 產生與處理工具。
 
 目前已註冊的工具：
 
@@ -188,6 +196,7 @@ docs/                           # 工具選型與研究紀錄
 | `json-markdown-table` | JSON 轉表格 | `data-text` |
 | `csv-table` | CSV 表格檢視器 | `data-text` |
 | `clipboard-markdown` | 剪貼簿轉 Markdown | `data-text` |
+| `markdown-pdf` | Markdown 轉 PDF | `pdf` |
 | `pdf-image-converter` | PDF 轉圖片 | `pdf` |
 | `pdf-watermark` | PDF 增加浮水印 | `pdf` |
 

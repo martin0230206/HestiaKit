@@ -5,6 +5,7 @@ import {
   ClipboardTypeIcon,
   FileImageIcon,
   FileSpreadsheetIcon,
+  FileTypeIcon,
   HashIcon,
   KeyRoundIcon,
   ListFilterIcon,
@@ -17,6 +18,7 @@ import CsvTableView from '../views/CsvTableView.vue'
 import DuplicateItemsView from '../views/DuplicateItemsView.vue'
 import JsonEditorView from '../views/JsonEditorView.vue'
 import JsonMarkdownTableView from '../views/JsonMarkdownTableView.vue'
+import MarkdownPdfView from '../views/MarkdownPdfView.vue'
 import Md5View from '../views/Md5View.vue'
 import PasswordGeneratorView from '../views/PasswordGeneratorView.vue'
 import PdfImageConverterView from '../views/PdfImageConverterView.vue'
@@ -119,6 +121,14 @@ export const tools: ToolDefinition[] = [
     icon: ClipboardTypeIcon,
     categoryId: 'data-text',
     component: ClipboardMarkdownView,
+  },
+  {
+    name: 'markdown-pdf',
+    path: 'markdown-pdf',
+    label: 'Markdown 轉 PDF',
+    icon: FileTypeIcon,
+    categoryId: 'pdf',
+    component: MarkdownPdfView,
   },
   {
     name: 'pdf-image-converter',
